@@ -147,7 +147,16 @@ const withoutBlock = (body) => {
     if (start === -1) break;
     found = true;
     let end = lines.findIndex((l, i) => i > start && l.trim() === END);
-    if (end === -1) end = lines.findIndex((l, i) => i > start && (l.trim() === "fi" || l.trim() === ";; esac"));
+    if (end === -1) {
+      // The old bash hook was a `case` containing an `if`, so its first `fi`
+      // closes only the inner guard. Stopping there strands `;; esac` in the
+      // rc file and makes the migrated result invalid. Identify the legacy
+      // hook by its first control-flow opener and remove through the matching
+      // shape-specific terminator instead.
+      const opener = lines.findIndex((l, i) => i > start && (/^\s*case\b/.test(l) || /^\s*if\b/.test(l)));
+      const terminator = opener !== -1 && /^\s*case\b/.test(lines[opener]) ? ";; esac" : "fi";
+      end = lines.findIndex((l, i) => i > start && l.trim() === terminator);
+    }
     if (end === -1) {
       console.error(`✗ found an owlterm block with no end — fix it by hand, then re-run.`);
       process.exit(1);
