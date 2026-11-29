@@ -173,8 +173,24 @@ sh("npm", ["run", "build:specs"], { cwd: ROOT });
 // bin/owlterm runs on it rather than on whatever `node` happens to be first on
 // PATH — which at the top of an rc file, before nvm or n has run, may be none at
 // all, or a different major that fails to load the binding.
-fs.writeFileSync(path.join(ROOT, ".node-path"), `${process.execPath}\n`);
-ok(`launcher pinned to ${process.execPath}`);
+//
+// process.execPath is the resolved binary — under Homebrew a versioned Cellar
+// path that the next `brew upgrade` deletes. Prefer an entry on PATH that
+// resolves to the same file (/opt/homebrew/bin/node, ~/.n/bin/node): it is the
+// same ABI today and survives a patch upgrade of that install.
+const pinnedNode = (() => {
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    const candidate = path.join(dir, process.platform === "win32" ? "node.exe" : "node");
+    try {
+      if (fs.realpathSync(candidate) === fs.realpathSync(process.execPath)) return candidate;
+    } catch {
+      // not there
+    }
+  }
+  return process.execPath;
+})();
+fs.writeFileSync(path.join(ROOT, ".node-path"), `${pinnedNode}\n`);
+ok(`launcher pinned to ${pinnedNode}`);
 
 // ── 6. `owlterm` on PATH ─────────────────────────────────────────────────────
 step(6, `Linking the \`${CMD}\` launcher onto PATH`);
@@ -355,6 +371,6 @@ console.log(`  ${linkedOnPath ? CMD : path.join(ROOT, "bin", CMD)}\n`);
 console.log(`Then type \`git ch\` or \`yarn \` and the dropdown should appear.`);
 console.log(`To start it automatically in every new shell, run:\n`);
 console.log(`  npm run shell-init\n`);
-console.log(`It puts a guarded hook at the TOP of ~/.zshrc — first, so a new terminal`);
-console.log(`evaluates the file once rather than twice — after backing the file up and`);
-console.log(`syntax-checking the result.\n`);
+console.log(`It puts a guarded hook at the TOP of your zsh and bash rc files — first, so`);
+console.log(`a new terminal evaluates each file once rather than twice — after backing`);
+console.log(`them up and syntax-checking the result.\n`);
