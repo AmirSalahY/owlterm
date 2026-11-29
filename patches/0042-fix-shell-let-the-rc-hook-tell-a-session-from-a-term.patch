@@ -1,0 +1,85 @@
+From f86556de5741b6c96149d2358f7a687c316a1f6a Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Sun, 29 Nov 2026 15:32:06 +0200
+Subject: [PATCH 42/42] fix(shell): let the rc hook tell a session from a
+ terminal that inherited it
+
+The session exported ISTERM=1 to everything it started, and the rc hook's only
+test was "is ISTERM empty". So any terminal whose environment descended from a
+wrapped shell stayed unwrapped: VS Code or Cursor launched with `code .`, a
+tmux or screen server, a new tab that copies its environment. Those have their
+own tty and need their own session. Export ISTERM_PID beside ISTERM for the
+shell the engine spawns; the hook uses it to recognise that one shell, records
+its tty, and from then on treats only shells on that same tty as already
+wrapped.
+
+Exit 0 when the session shell ends, whatever status it ended on. The hook runs
+`owlterm -s zsh && exit`, so passing the shell's own status through made
+`exit` after a failing command look like an engine crash: instead of closing
+the terminal it dropped the user into a bare shell without owlterm, which read
+as owlterm randomly not working. A non-zero exit now always means owlterm
+itself failed, and the hook can say so.
+
+doctor accepts owlterm's own hook block as installed. It calls the launcher by
+absolute path rather than sourcing the generated init, so the source line
+doctor looked for is no longer in it.
+---
+ src/isterm/pty.ts  | 5 +++++
+ src/ui/ui-root.ts  | 8 +++++++-
+ src/utils/shell.ts | 5 ++++-
+ 3 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/isterm/pty.ts b/src/isterm/pty.ts
+index 3af5652..95b3da5 100644
+--- a/src/isterm/pty.ts
++++ b/src/isterm/pty.ts
+@@ -566,6 +566,11 @@ const convertToPtyEnv = (shell: Shell, underTest: boolean, login: boolean) => {
+   const env: Record<string, string> = {
+     ...process.env,
+     ISTERM: "1",
++    // Lets the rc hook tell the session shell apart from a terminal that merely
++    // inherited ISTERM — VS Code started from a wrapped shell, a tmux server, a
++    // new tab that copies its environment. Those have their own tty and should
++    // be wrapped too; only the session shell and subshells on its tty should not.
++    ISTERM_PID: String(process.pid),
+   };
+   if (underTest) env.ISTERM_TESTING = "1";
+   if (login) env.ISTERM_LOGIN = "1";
+diff --git a/src/ui/ui-root.ts b/src/ui/ui-root.ts
+index 15268ab..3843443 100644
+--- a/src/ui/ui-root.ts
++++ b/src/ui/ui-root.ts
+@@ -136,7 +136,13 @@ export const render = async (program: Command, shell: Shell, underTest: boolean,
+     writeOutput(stdio.dispose());
+     if (!stdinStartedInRawMode) process.stdin.setRawMode(false);
+     process.stdout.write(resetToInitialState);
+-    process.exit(exitCode);
++    // The shell ending is a clean exit for us whatever status it ended on. The
++    // rc hook runs `owlterm -s zsh && exit`, so passing a failed last command's
++    // status through here read as an engine crash: typing `exit` after a
++    // failing command left the user in a bare, unwrapped shell instead of
++    // closing the terminal. Non-zero is now reserved for owlterm itself failing.
++    void exitCode;
++    process.exit(0);
+   });
+ 
+   process.stdout.on("resize", () => {
+diff --git a/src/utils/shell.ts b/src/utils/shell.ts
+index a0cbf77..611e5e4 100644
+--- a/src/utils/shell.ts
++++ b/src/utils/shell.ts
+@@ -98,7 +98,10 @@ export const checkShellConfigPlugin = async () => {
+       // by construction. It is also the wrong advice: placed last, the outer shell
+       // evaluates the entire profile before handing over, and the wrapped shell
+       // then evaluates it a second time, doubling the cost of every new terminal.
+-      if (!profile.includes(shellSourceCommand)) {
++      // owlterm's shell-init writes a self-contained hook that calls the
++      // launcher by absolute path instead of sourcing the generated init, so
++      // that it works before the rc file has set PATH up. Its marker counts.
++      if (!profile.includes(shellSourceCommand) && !profile.includes("owlterm (inshellisense)")) {
+         shellsWithoutPlugin.push(shell);
+       }
+     }
+-- 
+2.51.0
+

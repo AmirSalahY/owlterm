@@ -30,6 +30,22 @@ DEFAULT_CONFIG="$ROOT/owlterm.config.json"
 UPDATE_CHECK="$ROOT/scripts/check-update.mjs"
 UPDATE="$ROOT/scripts/update.mjs"
 
+# Which node to run. Not "whatever `node` is first on PATH": the hook runs at
+# the very top of the rc file, before nvm, n, Homebrew or the rc file's own PATH
+# lines have run, so on a stock Ubuntu/WSL box with nvm there is no node on PATH
+# yet and the session silently never starts. And where there is one, it may not
+# be the one node-pty was compiled against, which fails as a native ABI error.
+# setup.mjs records the exact binary it built with; use that while it exists.
+NODE=""
+[[ -r "$ROOT/.node-path" ]] && read -r NODE < "$ROOT/.node-path" || true
+if [[ -z "$NODE" || ! -x "$NODE" ]]; then
+  NODE="$(command -v node 2>/dev/null || true)"
+fi
+if [[ -z "$NODE" ]]; then
+  echo "owlterm: no node found. Run: npm run setup (from $ROOT)" >&2
+  exit 1
+fi
+
 if [[ ! -f "$ENTRY" ]]; then
   echo "owlterm: engine not built. Run: npm run setup" >&2
   exit 1
@@ -65,7 +81,7 @@ refresh_resources_if_needed() {
   # directly instead of `reinit`, which deletes the old resource tree first.
   if ! (
     cd "$(dirname "$ENTRY")/.." || exit 1
-    node --input-type=module -e 'import { unpackResources } from "./build/utils/node.js"; await unpackResources();'
+    "$NODE" --input-type=module -e 'import { unpackResources } from "./build/utils/node.js"; await unpackResources();'
   ); then
     echo "owlterm: resources out of date and automatic reinit failed. Run: owlterm reinit" >&2
     exit 1
@@ -78,13 +94,13 @@ refresh_resources_if_needed() {
 # (`owlterm -s zsh`) is not a subcommand, and it clears the screen regardless.
 case "${1:-}" in
   update | init | reinit | doctor | specs | complete | alias | uninstall | help | -h | --help | -v | --version)
-    [[ -t 1 ]] && node "$ROOT/scripts/banner.mjs"
+    [[ -t 1 ]] && "$NODE" "$ROOT/scripts/banner.mjs"
     ;;
 esac
 
 case "${1:-}" in
   update)
-    exec node "$UPDATE" "$ROOT"
+    exec "$NODE" "$UPDATE" "$ROOT"
     ;;
 esac
 
@@ -112,7 +128,7 @@ export OWLTERM_PENDING_NOTICE="${HOME:-/tmp}/.owlterm/pending-notice.txt"
 if [[ "$should_check_updates" == true && -t 2 && "${OWLTERM_UPDATE_CHECK:-1}" != "0" && -f "$UPDATE_CHECK" ]]; then
   # If a previous startup already learned about a newer release, publish that
   # notice before exec-ing the UI so the first drain in this session can show it.
-  OWLTERM_UPDATE_OUTPUT="$OWLTERM_PENDING_NOTICE" node "$UPDATE_CHECK" "$ROOT" --cached-only </dev/null >/dev/null 2>/dev/null || true
+  OWLTERM_UPDATE_OUTPUT="$OWLTERM_PENDING_NOTICE" "$NODE" "$UPDATE_CHECK" "$ROOT" --cached-only </dev/null >/dev/null 2>/dev/null || true
 
   # Do not make a new terminal wait on GitHub or DNS. The helper has its own
   # timeout and cache; run it beside startup so a cold check cannot block prompt.
@@ -121,7 +137,7 @@ if [[ "$should_check_updates" == true && -t 2 && "${OWLTERM_UPDATE_CHECK:-1}" !=
   # screen *and the scrollback* as it starts. On a cache hit this check finishes
   # in ~45ms and that clear lands ~190ms in, so a notice sent straight to the
   # terminal was reliably destroyed — which is why nobody was seeing these.
-  (node "$UPDATE_CHECK" "$ROOT" --refresh-only </dev/null >/dev/null 2>/dev/null || true) &
+  ("$NODE" "$UPDATE_CHECK" "$ROOT" --refresh-only </dev/null >/dev/null 2>/dev/null || true) &
 fi
 
 if [[ "$should_check_updates" == true ]]; then
@@ -139,4 +155,4 @@ case "${1:-}" in
     ;;
 esac
 
-exec node "$ENTRY" "$@"
+exec "$NODE" "$ENTRY" "$@"

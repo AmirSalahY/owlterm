@@ -169,6 +169,13 @@ step(4, "Unpacking the bundled spec corpus");
 step(5, "Compiling owlterm specs");
 sh("npm", ["run", "build:specs"], { cwd: ROOT });
 
+// node-pty is a native module compiled for THIS node's ABI. Record the binary so
+// bin/owlterm runs on it rather than on whatever `node` happens to be first on
+// PATH — which at the top of an rc file, before nvm or n has run, may be none at
+// all, or a different major that fails to load the binding.
+fs.writeFileSync(path.join(ROOT, ".node-path"), `${process.execPath}\n`);
+ok(`launcher pinned to ${process.execPath}`);
+
 // ── 6. `owlterm` on PATH ─────────────────────────────────────────────────────
 step(6, `Linking the \`${CMD}\` launcher onto PATH`);
 let linkedOnPath = false;

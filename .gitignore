@@ -24,3 +24,5 @@ node_modules/
 AGENTS.md
 Agents.md
 CLAUDE.md
+# the node binary setup built node-pty with; bin/owlterm runs on it
+.node-path

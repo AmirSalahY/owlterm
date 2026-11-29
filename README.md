@@ -33,11 +33,19 @@ owlterm
 
 Type `git ch`, `yarn`, or `xcodebuild -scheme` and the dropdown appears.
 
-To start it automatically in every shell:
+To start it automatically in every new terminal — macOS, Linux, WSL; zsh and
+bash, including terminals inside VS Code, tmux and other apps:
 
 ```sh
-npm run shell-init          # zsh (default) — or: npm run shell-init bash
+npm run shell-init          # every shell you have — or: npm run shell-init zsh
 ```
+
+The hook goes at the top of `~/.zshrc`, `~/.bashrc`, and the bash login file
+when that doesn't already read `~/.bashrc` (macOS's `~/.bash_profile`). It
+calls owlterm by absolute path on the Node it was built with, so it starts
+before your rc file has set up PATH, nvm or n. If owlterm ever fails to start
+you get a normal shell and a one-line reason, never a dead terminal. Run a
+single terminal without it with `OWLTERM_OFF=1`.
 
 <details>
 <summary>Clone it yourself instead</summary>
@@ -53,6 +61,7 @@ npm run setup
 **Uninstall:**
 
 ```sh
+npm run shell-init -- --remove   # take the hook out of your rc files
 rm -rf ~/.inshellisense ~/.config/inshellisense ~/.local/bin/owlterm
 rm -rf ~/.owlterm        # only if you installed via install.sh
 ```
