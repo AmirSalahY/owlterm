@@ -91,7 +91,9 @@ Run `owlterm --help` for this table in the terminal.
 
 Rows are tinted by kind — folders, files, subcommands, options and args each
 get their own color — and icons come from Codicons, plain Unicode, or emoji,
-picked automatically for what your terminal can render.
+picked automatically for what your terminal can render. When you type part of
+a suggestion, the dropdown underlines the matching text. Set `icons = "codicon"`
+if your terminal uses a Nerd Font and you want to choose Codicons explicitly.
 
 The dropdown adapts to split panes. Narrow panes show the description inside
 the dropdown when space allows, and short panes show fewer suggestions per

@@ -1,0 +1,292 @@
+From a3cb64bd4951a5f9cdb27302e62551b9804a19d6 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 01:46:27 +0200
+Subject: [PATCH 44/44] feat(ui): underline the typed match in suggestions
+
+Show why a completion matches by underlining the typed part of its label. Use the same path query as the completion filter so nested paths highlight the visible filename, and keep the match within the available cells.
+---
+ src/runtime/parser.ts                     |  7 ++
+ src/runtime/suggestion.ts                 | 14 +---
+ src/tests/utils/suggestionManager.test.ts | 93 ++++++++++++++++++++---
+ src/ui/suggestionManager.ts               | 21 +++--
+ 4 files changed, 110 insertions(+), 25 deletions(-)
+
+diff --git a/src/runtime/parser.ts b/src/runtime/parser.ts
+index 7a108c1..b36b04c 100644
+--- a/src/runtime/parser.ts
++++ b/src/runtime/parser.ts
+@@ -1,6 +1,8 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
++import path from "node:path";
++
+ import { wcswidth } from "../utils/unicode.js";
+ import { Shell } from "../utils/shell.js";
+ import { getShellWhitespaceEscapeChar } from "./utils.js";
+@@ -28,6 +30,11 @@ export const parseCommand = (command: string, shell: Shell): CommandToken[] => {
+ 
+ export const getCommandCacheKey = (command: string, shell: Shell): string => JSON.stringify(parseCommand(command, shell));
+ 
++export const getSuggestionQuery = (token: CommandToken | undefined): string => {
++  if (!token || token.complete || token.isPathComplete) return "";
++  return token.isPath ? path.basename(token.token) : token.token;
++};
++
+ const sanitizeTokens = (cmdTokens: CommandToken[], shell: Shell): CommandToken[] => unwrapQuotedTokens(unescapeSpaceTokens(cmdTokens, shell), shell);
+ 
+ // remove escapes around spaces
+diff --git a/src/runtime/suggestion.ts b/src/runtime/suggestion.ts
+index ea84102..2f509f7 100644
+--- a/src/runtime/suggestion.ts
++++ b/src/runtime/suggestion.ts
+@@ -1,9 +1,7 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
+-import path from "node:path";
+-
+-import { CommandToken } from "./parser.js";
++import { getSuggestionQuery, type CommandToken } from "./parser.js";
+ import { getGeneratorSuggestions } from "./generatorCache.js";
+ import { getGeneratorQueryTerm } from "./generator.js";
+ import { runTemplates } from "./template.js";
+@@ -328,10 +326,7 @@ export const getSubcommandDrivenRecommendation = async (
+   if (argsDepleted && argsFromSubcommand) {
+     return;
+   }
+-  let partialCmd = partialToken?.token;
+-  if (partialToken?.isPath) {
+-    partialCmd = partialToken.isPathComplete ? "" : path.basename(partialCmd ?? "");
+-  }
++  const partialCmd = getSuggestionQuery(partialToken);
+ 
+   const lastToken = allTokens.at(-1);
+   const suggestions: Suggestion[] = [];
+@@ -377,10 +372,7 @@ export const getArgDrivenRecommendation = async (
+   shell: Shell,
+   signal?: AbortSignal,
+ ): Promise<SuggestionBlob | undefined> => {
+-  let partialCmd = partialToken?.token;
+-  if (partialToken?.isPath) {
+-    partialCmd = partialToken.isPathComplete ? "" : path.basename(partialCmd ?? "");
+-  }
++  const partialCmd = getSuggestionQuery(partialToken);
+ 
+   const lastToken = allTokens.at(-1);
+   const activeArg = args[0];
+diff --git a/src/tests/utils/suggestionManager.test.ts b/src/tests/utils/suggestionManager.test.ts
+index 3453867..f0c89a1 100644
+--- a/src/tests/utils/suggestionManager.test.ts
++++ b/src/tests/utils/suggestionManager.test.ts
+@@ -1,10 +1,12 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
++import chalk from "chalk";
+ import stripAnsi from "strip-ansi";
+ 
+ import type { ISTerm } from "../../isterm/pty.js";
+ import type { SuggestionBlob } from "../../runtime/model.js";
++import type { CommandToken } from "../../runtime/parser.js";
+ import { Shell } from "../../utils/shell.js";
+ import { SuggestionManager } from "../../ui/suggestionManager.js";
+ import { wcswidth } from "../../utils/unicode.js";
+@@ -155,7 +157,7 @@ test("hands the up arrow to the shell once the highlight is on the first row", a
+   expect(writes).toEqual([]);
+ });
+ 
+-const makeManager = async (cols: number, suggestions: SuggestionBlob["suggestions"], writes: string[] = []) => {
++const makeManager = async (cols: number, blob: SuggestionBlob, writes: string[] = []) => {
+   const terminal = {
+     cwd: process.cwd(),
+     cols,
+@@ -163,7 +165,7 @@ const makeManager = async (cols: number, suggestions: SuggestionBlob["suggestion
+     getCommandState: () => ({ commandText: "first", cursorTerminated: true, hasOutput: false }),
+     getCursorState: () => ({ cursorX: 0 }),
+   } as unknown as ISTerm;
+-  const runtime = Promise.resolve({ getSuggestions: async (): Promise<SuggestionBlob> => ({ suggestions }) });
++  const runtime = Promise.resolve({ getSuggestions: async () => blob });
+   const manager = new SuggestionManager(terminal, Shell.Bash, runtime);
+   await manager.exec();
+   return manager;
+@@ -171,7 +173,9 @@ const makeManager = async (cols: number, suggestions: SuggestionBlob["suggestion
+ 
+ test("renders the description inline instead of beside the list on a compact terminal", async () => {
+   const cols = 50;
+-  const manager = await makeManager(cols, [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description: "Ship it to production" }]);
++  const manager = await makeManager(cols, {
++    suggestions: [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description: "Ship it to production" }],
++  });
+ 
+   const patches = manager.render("below", 0, 8);
+   const rendered = stripAnsi(patches.map((patch) => patch.data).join("\n"));
+@@ -185,11 +189,7 @@ test("renders the description inline instead of beside the list on a compact ter
+ test("pages by the available line budget and maps alt+number to the visible page", async () => {
+   const writes: string[] = [];
+   const names = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+-  const manager = await makeManager(
+-    80,
+-    names.map((name) => ({ name, allNames: [name], icon: "*", priority: 50 })),
+-    writes,
+-  );
++  const manager = await makeManager(80, { suggestions: names.map((name) => ({ name, allNames: [name], icon: "*", priority: 50 })) }, writes);
+   const lines = 5; // border (2) + 3 visible rows
+   const text = () =>
+     stripAnsi(
+@@ -217,7 +217,7 @@ test("pages by the available line budget and maps alt+number to the visible page
+ test("measures wide characters by display width when fitting description text", async () => {
+   const cols = 50;
+   const description = "美国人".repeat(20);
+-  const manager = await makeManager(cols, [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description }]);
++  const manager = await makeManager(cols, { suggestions: [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description }] });
+ 
+   const patches = manager.render("below", 0, 8);
+   const rows = patches.map((patch) => stripAnsi(patch.data));
+@@ -227,3 +227,78 @@ test("measures wide characters by display width when fitting description text",
+   // Every row is exactly as wide as the patch claims, counting wide glyphs as two cells.
+   patches.forEach((patch, i) => expect(wcswidth(rows[i])).toBe(patch.length));
+ });
++
++describe("match highlighting", () => {
++  // Under jest chalk has no TTY and strips every escape, which would make the
++  // underline assertions meaningless. Force truecolour like colors.test.ts.
++  let previousLevel: typeof chalk.level;
++  beforeAll(() => {
++    previousLevel = chalk.level;
++    chalk.level = 3;
++  });
++  afterAll(() => {
++    chalk.level = previousLevel;
++  });
++
++  const token = (text: string, extra: Partial<CommandToken> = {}): CommandToken => ({
++    token: text,
++    tokenLength: text.length,
++    complete: false,
++    isOption: false,
++    ...extra,
++  });
++  const entry = (name: string) => ({ name, allNames: [name], icon: "*", priority: 50 });
++
++  const makeHighlightManager = (cols: number, names: string[], activeToken: CommandToken | undefined) =>
++    makeManager(cols, { suggestions: names.map(entry), activeToken });
++
++  const rowsOf = (manager: SuggestionManager) => manager.render("below", 0).map((patch) => patch.data);
++  /** Underlined text found in each row. */
++  const underlined = (rows: string[]) =>
++    rows.map((row) =>
++      row
++        .split("\u001B[4m")
++        .slice(1)
++        .map((span) => stripAnsi(span.split("\u001B[24m", 1)[0])),
++    );
++  const marks = (manager: SuggestionManager) => underlined(rowsOf(manager)).filter((m) => m.length > 0);
++
++  it("underlines the match case-insensitively on selected and unselected rows without changing the label", async () => {
++    const rows = rowsOf(await makeHighlightManager(80, ["Checkout", "other-check"], token("CHECK")));
++
++    expect(underlined(rows).filter((m) => m.length > 0)).toEqual([["Check"], ["check"]]);
++    expect(rows.some((row) => stripAnsi(row).includes("Checkout"))).toBe(true);
++    expect(rows.some((row) => stripAnsi(row).includes("other-check"))).toBe(true);
++  });
++
++  it("treats punctuation in the query literally", async () => {
++    expect(marks(await makeHighlightManager(80, ["a.c", "abc"], token("a.c")))).toEqual([["a.c"]]);
++    expect(marks(await makeHighlightManager(80, ["x+y", "xxy"], token("x+y")))).toEqual([["x+y"]]);
++  });
++
++  it("handles a query containing an unmatched bracket", async () => {
++    expect(marks(await makeHighlightManager(80, ["alpha"], token("([")))).toEqual([]);
++  });
++
++  it("highlights only the typed basename of a partial path", async () => {
++    expect(marks(await makeHighlightManager(80, ["docs", "src-old"], token("src/old/do", { isPath: true })))).toEqual([["do"]]);
++  });
++
++  it("does not highlight for a completed token or a completed path", async () => {
++    expect(marks(await makeHighlightManager(80, ["checkout"], token("check", { complete: true })))).toEqual([]);
++    expect(marks(await makeHighlightManager(80, ["docs"], token("src/do", { isPath: true, isPathComplete: true })))).toEqual([]);
++    expect(marks(await makeHighlightManager(80, ["checkout"], undefined))).toEqual([]);
++  });
++
++  it("never underlines the truncation ellipsis or text that was cut off", async () => {
++    const name = `${"a".repeat(40)}needle`;
++
++    const cut = await makeHighlightManager(30, [name], token("needle"));
++    expect(rowsOf(cut).some((row) => stripAnsi(row).includes("…"))).toBe(true);
++    expect(marks(cut)).toEqual([]);
++
++    const straddle = marks(await makeHighlightManager(30, [name], token("a".repeat(40)))).flat();
++    expect(straddle).toHaveLength(1);
++    expect(straddle[0]).toMatch(/^a+$/);
++  });
++});
+diff --git a/src/ui/suggestionManager.ts b/src/ui/suggestionManager.ts
+index 1505df0..429794e 100644
+--- a/src/ui/suggestionManager.ts
++++ b/src/ui/suggestionManager.ts
+@@ -10,7 +10,7 @@ import { Shell } from "../utils/shell.js";
+ import log from "../utils/log.js";
+ import { getConfig, type Binding, type KeyMode } from "../utils/config.js";
+ import { calculateReplacement, applyReplacement, type ReplacementAction } from "../runtime/replacement.js";
+-import { getCommandCacheKey } from "../runtime/parser.js";
++import { getCommandCacheKey, getSuggestionQuery } from "../runtime/parser.js";
+ import { recordAcceptance } from "../utils/frecency.js";
+ import { initializeRuntime } from "../runtime/initialize.js";
+ 
+@@ -251,12 +251,14 @@ export class SuggestionManager {
+     );
+   }
+ 
+-  private _renderSuggestionRows(suggestions: Suggestion[], activeSuggestionIdx: number, width: number) {
++  private _renderSuggestionRows(suggestions: Suggestion[], activeSuggestionIdx: number, width: number, query = "") {
+     const { activeBackground, activeForeground, foreground, pointer, colorByType, types } = getConfig().theme;
+     const inner = width - borderSize;
+     const marker = truncateText(pointer, 2).trimEnd();
+     const gutterWidth = wcswidth(marker) + 2;
+     const iconWidth = Math.min(Math.max(...suggestions.map(({ icon }) => (icon ? wcswidth(icon) + 1 : 0))), 4);
++    const labelWidth = inner - gutterWidth - iconWidth;
++    const matcher = query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu") : undefined;
+ 
+     /**
+      * Row colour for an unselected suggestion.
+@@ -274,7 +276,16 @@ export class SuggestionManager {
+       const active = idx === activeSuggestionIdx;
+       const gutter = active ? ` ${marker} ` : " ".repeat(gutterWidth);
+       const icon = iconWidth > 0 ? truncateText(suggestion.icon ?? "", iconWidth - 1) + " " : "";
+-      const label = truncateText(suggestion.name, inner - gutterWidth - iconWidth);
++      let label = truncateText(suggestion.name, labelWidth);
++      const match = matcher?.exec(suggestion.name);
++      if (match) {
++        const visibleLength = label.trimEnd().length - Number(wcswidth(suggestion.name) > labelWidth);
++        const end = Math.min(match.index + match[0].length, visibleLength);
++        if (end > match.index) {
++          const mark = active ? chalk.underline : chalk.hex(foreground).bold.underline;
++          label = label.slice(0, match.index) + mark(label.slice(match.index, end)) + label.slice(end);
++        }
++      }
+       const row = gutter + icon + label;
+       return active ? chalk.bgHex(activeBackground).hex(activeForeground).bold(row) : chalk.hex(labelColor(suggestion.type))(row);
+     });
+@@ -299,7 +310,7 @@ export class SuggestionManager {
+     const columns = this.#term.cols;
+     const bodyHeight = availableLines - borderSize;
+     if (!this.#suggestBlob || columns < 12 || bodyHeight < 1) return [];
+-    const { suggestions, argumentDescription } = this.#suggestBlob;
++    const { suggestions, argumentDescription, activeToken } = this.#suggestBlob;
+     const activeDescription = this.#descriptionHidden ? "" : suggestions[this.#activeSuggestionIdx]?.description || argumentDescription || "";
+     const anchor = Math.min(cursorX, columns - 1);
+     if (suggestions.length === 0) {
+@@ -314,7 +325,7 @@ export class SuggestionManager {
+     const page = suggestions.slice(pageStart, pageStart + this.#visiblePageSize);
+     const compact = isCompact(columns);
+     const width = compact ? Math.min(54, columns) : Math.min(54, suggestionWidth + Math.max(0, columns - 80));
+-    const rows = this._renderSuggestionRows(page, this.#activeSuggestionIdx - pageStart, width);
++    const rows = this._renderSuggestionRows(page, this.#activeSuggestionIdx - pageStart, width, getSuggestionQuery(activeToken));
+ 
+     if (compact && activeDescription && bodyHeight - rows.length >= inlineDescriptionLines) {
+       const inner = width - borderSize;
+-- 
+2.51.0
+
