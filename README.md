@@ -95,6 +95,16 @@ picked automatically for what your terminal can render. When you type part of
 a suggestion, the dropdown underlines the matching text. Set `icons = "codicon"`
 if your terminal uses a Nerd Font and you want to choose Codicons explicitly.
 
+Install and update both install [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly)
+for your user account. Setup adds it as a terminal font fallback in existing
+VS Code, VS Code Insiders, Cursor, VSCodium, and Windsurf user settings. If your
+editor was open during setup, restart it to load the font. In other terminals,
+choose a Nerd Font in the terminal's font settings for Codicons. Auto mode uses
+Unicode icons when it can't detect Codicon support.
+
+Set `OWLTERM_INSTALL_CODICONS=0` when running the installer, `npm run setup`, or
+`owlterm update` to skip font installation and editor configuration.
+
 The dropdown adapts to split panes. Narrow panes show the description inside
 the dropdown when space allows, and short panes show fewer suggestions per
 page. Arrow keys move through the full list, and Alt+number targets the current

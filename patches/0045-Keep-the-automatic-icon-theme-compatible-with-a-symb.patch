@@ -1,0 +1,166 @@
+From 99d970fa12b9a1004dba4f5f9bd0051d8a525d24 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 01:55:03 +0200
+Subject: [PATCH 45/45] Keep the automatic icon theme compatible with a
+ symbols-only font
+
+The installer can add Codicon glyphs as an editor font fallback. A symbols-only font does not mean a native terminal is using it, so retain Unicode there unless a full Nerd Font is also available.
+---
+ src/tests/utils/nerdfont.test.ts | 11 ++++++++
+ src/ui/ui-doctor.ts              | 11 ++++----
+ src/utils/nerdfont.ts            | 43 ++++++++++++++++++++++----------
+ 3 files changed, 46 insertions(+), 19 deletions(-)
+
+diff --git a/src/tests/utils/nerdfont.test.ts b/src/tests/utils/nerdfont.test.ts
+index 161f509..6050a3e 100644
+--- a/src/tests/utils/nerdfont.test.ts
++++ b/src/tests/utils/nerdfont.test.ts
+@@ -62,6 +62,12 @@ describe("font directory scan", () => {
+     expect(scanForNerdFont([dir])).toBe(false);
+   });
+ 
++  it("can exclude the standalone symbols font for terminals without configured fallback", () => {
++    const dir = tempTree((d) => writeFont(d, "Owlterm-SymbolsNerdFontMono-Regular.ttf"));
++    expect(scanForNerdFont([dir])).toBe(true);
++    expect(scanForNerdFont([dir], false)).toBe(false);
++  });
++
+   it("descends into nested font trees", () => {
+     // Linux system fonts sit under e.g. /usr/share/fonts/truetype/<family>/.
+     const dir = tempTree((d) => writeFont(path.join(d, "truetype", "hack"), "Hack Nerd Font.ttf"));
+@@ -110,4 +116,9 @@ describe("vscode font setting", () => {
+     const settings = `{ "terminal.integrated.fontFamily": "MesloLGS NF, Menlo, monospace" }`;
+     expect(isNerdFontName(parseVscodeFontSetting(settings))).toBe(true);
+   });
++
++  it("recognises a symbols fallback after an escaped family name", () => {
++    const settings = JSON.stringify({ "terminal.integrated.fontFamily": '"Custom Mono", "Symbols Nerd Font Mono"' });
++    expect(parseVscodeFontSetting(settings)).toBe('"Custom Mono", "Symbols Nerd Font Mono"');
++  });
+ });
+diff --git a/src/ui/ui-doctor.ts b/src/ui/ui-doctor.ts
+index 752de67..402c891 100644
+--- a/src/ui/ui-doctor.ts
++++ b/src/ui/ui-doctor.ts
+@@ -74,12 +74,11 @@ const renderIconStyle = (): void => {
+     );
+   } else if (!terminalConfigured) {
+     // The tofu case: font present, but this terminal isn't set to use it.
+-    process.stdout.write(
+-      chalk.dim("  a Nerd Font (how a terminal receives Codicons) is installed, but this terminal\n  isn't using it, so the plain set was chosen.\n") +
+-        chalk.dim("  set ") +
+-        chalk.cyan("terminal.integrated.fontFamily") +
+-        chalk.dim(' to e.g. "MesloLGS NF" to get the full icon set here\n'),
+-    );
++    const hint =
++      process.env.TERM_PROGRAM === "vscode"
++        ? 'add "Symbols Nerd Font Mono" to terminal.integrated.fontFamily or re-run Owlterm setup'
++        : 'select a Nerd Font in your terminal or add "Symbols Nerd Font Mono" as a font fallback';
++    process.stdout.write(chalk.dim(`  using Unicode because this terminal has no detected Nerd Font configuration\n  ${hint}\n`));
+   } else {
+     process.stdout.write(chalk.dim("  if the glyphs above are blank boxes, your terminal's font isn't the Nerd Font it reports\n"));
+   }
+diff --git a/src/utils/nerdfont.ts b/src/utils/nerdfont.ts
+index 00e88c3..9b9e471 100644
+--- a/src/utils/nerdfont.ts
++++ b/src/utils/nerdfont.ts
+@@ -22,17 +22,23 @@ const FONT_DIRS = (): string[] => {
+         path.join(process.env.WINDIR ?? "C:\\Windows", "Fonts"),
+       ];
+     default:
+-      return [path.join(home, ".local", "share", "fonts"), path.join(home, ".fonts"), "/usr/share/fonts", "/usr/local/share/fonts"];
++      return [
++        path.join(path.isAbsolute(process.env.XDG_DATA_HOME ?? "") ? process.env.XDG_DATA_HOME! : path.join(home, ".local", "share"), "fonts"),
++        path.join(home, ".fonts"),
++        "/usr/share/fonts",
++        "/usr/local/share/fonts",
++      ];
+   }
+ };
+ 
+ // "JetBrainsMonoNerdFont-Regular.ttf", "Hack Nerd Font Mono.ttf", "MesloLGS NF.ttf"
+ const NERD_FONT_FILE = /nerd[ _-]?font|\bNF\b|NerdFont/i;
++const SYMBOLS_ONLY_FILE = /^(?:owlterm-)?symbols[ _-]?nerd[ _-]?font/i;
+ 
+ /** Matches both font *files* and configured font *family* names ("MesloLGS NF"). */
+ export const isNerdFontName = (name: string | undefined): boolean => name != null && NERD_FONT_FILE.test(name);
+ 
+-const scan = (dir: string, depth: number): boolean => {
++const scan = (dir: string, depth: number, includeSymbolsOnly: boolean): boolean => {
+   let entries: fs.Dirent[];
+   try {
+     entries = fs.readdirSync(dir, { withFileTypes: true });
+@@ -42,8 +48,8 @@ const scan = (dir: string, depth: number): boolean => {
+   for (const entry of entries) {
+     if (entry.isDirectory()) {
+       // System font trees nest a level or two (e.g. /usr/share/fonts/truetype/...).
+-      if (depth > 0 && scan(path.join(dir, entry.name), depth - 1)) return true;
+-    } else if (NERD_FONT_FILE.test(entry.name)) {
++      if (depth > 0 && scan(path.join(dir, entry.name), depth - 1, includeSymbolsOnly)) return true;
++    } else if (/\.(ttf|otf|ttc|otc)$/i.test(entry.name) && NERD_FONT_FILE.test(entry.name) && (includeSymbolsOnly || !SYMBOLS_ONLY_FILE.test(entry.name))) {
+       return true;
+     }
+   }
+@@ -64,6 +70,8 @@ const vscodeSettingsPaths = (): string[] => {
+       ? path.join(home, "Library", "Application Support")
+       : process.platform === "win32"
+       ? process.env.APPDATA ?? path.join(home, "AppData", "Roaming")
++      : path.isAbsolute(process.env.XDG_CONFIG_HOME ?? "")
++      ? process.env.XDG_CONFIG_HOME!
+       : path.join(home, ".config");
+   return VSCODE_APP_DIRS.map((app) => path.join(base, app, "User", "settings.json"));
+ };
+@@ -81,9 +89,14 @@ export const parseVscodeFontSetting = (contents: string): string | undefined =>
+     .join("\n");
+   // terminal.integrated.fontFamily wins; editor.fontFamily is the documented
+   // fallback the terminal inherits when the terminal-specific key is unset.
+-  const terminal = /"terminal\.integrated\.fontFamily"\s*:\s*"([^"]*)"/.exec(live);
+-  const editor = /"editor\.fontFamily"\s*:\s*"([^"]*)"/.exec(live);
+-  return (terminal ?? editor)?.[1];
++  const terminal = /"terminal\.integrated\.fontFamily"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(live);
++  const editor = /"editor\.fontFamily"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(live);
++  const value = (terminal ?? editor)?.[1];
++  try {
++    return value == null ? undefined : JSON.parse(value);
++  } catch {
++    return undefined;
++  }
+ };
+ 
+ const readVscodeTerminalFont = (file: string): string | undefined => {
+@@ -111,14 +124,15 @@ const terminalUsesNerdFont = (): boolean => {
+ };
+ 
+ /** Exposed so tests can drive the scan against a fixture tree. */
+-export const scanForNerdFont = (dirs: string[]): boolean => dirs.some((dir) => scan(dir, 2));
++export const scanForNerdFont = (dirs: string[], includeSymbolsOnly = true): boolean => dirs.some((dir) => scan(dir, 2, includeSymbolsOnly));
+ 
+ let cached: boolean | undefined;
+ 
+ /** Cached for the process: neither fonts nor terminal settings change mid-session. */
+ export const hasNerdFont = (): boolean => {
+   if (cached != null) return cached;
+-  cached = scanForNerdFont(FONT_DIRS()) && terminalUsesNerdFont();
++  // A standalone icon font doesn't imply native terminals have added it to their font stack.
++  cached = scanForNerdFont(FONT_DIRS(), process.env.TERM_PROGRAM === "vscode") && terminalUsesNerdFont();
+   return cached;
+ };
+ 
+@@ -128,7 +142,10 @@ export const resetNerdFontCache = (value?: boolean): void => {
+ };
+ 
+ /** Split out so the doctor can say *which* of the two conditions failed. */
+-export const nerdFontDiagnostics = (): { installed: boolean; terminalConfigured: boolean } => ({
+-  installed: scanForNerdFont(FONT_DIRS()),
+-  terminalConfigured: terminalUsesNerdFont(),
+-});
++export const nerdFontDiagnostics = (): { installed: boolean; terminalConfigured: boolean } => {
++  const dirs = FONT_DIRS();
++  return {
++    installed: scanForNerdFont(dirs),
++    terminalConfigured: process.env.TERM_PROGRAM === "vscode" ? terminalUsesNerdFont() : scanForNerdFont(dirs, false),
++  };
++};
+-- 
+2.51.0
+

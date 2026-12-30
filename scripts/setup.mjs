@@ -16,10 +16,12 @@
 //      any leftover `is` link from before the rename
 //   8. write (or tell you how to merge) ~/.config/inshellisense/rc.toml with the
 //      absolute specs path for THIS machine
+//   9. install the Codicon fallback font and configure supported editors
 import { execFileSync as run } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setupCodicons } from "./setup-codicons.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const VENDOR = path.join(ROOT, "vendor", "inshellisense");
@@ -52,7 +54,7 @@ const PINNED_COMMIT = "6bd0ae7";
 
 const sh = (cmd, args, opts = {}) => run(cmd, args, { stdio: "inherit", encoding: "utf8", ...opts });
 
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 9;
 const step = (n, msg) => console.log(`\n\x1b[1m[${n}/${TOTAL_STEPS}] ${msg}\x1b[0m`);
 const ok = (msg) => console.log(`  \x1b[32m✓\x1b[0m ${msg}`);
 const warn = (msg) => console.log(`  \x1b[33m!\x1b[0m ${msg}`);
@@ -364,6 +366,14 @@ path = ["${SPECS_BUILD}"]
       );
     }
   }
+}
+
+step(9, "Setting up Codicons");
+try {
+  await setupCodicons({ ok, warn });
+} catch (error) {
+  warn(`could not finish Codicon setup: ${error.message}`);
+  warn("The automatic icon theme can use Unicode. Re-run setup to retry.");
 }
 
 console.log(`\n\x1b[1mDone.\x1b[0m Start a session:\n`);

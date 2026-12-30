@@ -1,7 +1,7 @@
 From f86556de5741b6c96149d2358f7a687c316a1f6a Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Sun, 29 Nov 2026 15:32:06 +0200
-Subject: [PATCH 42/44] fix(shell): let the rc hook tell a session from a
+Subject: [PATCH 42/45] fix(shell): let the rc hook tell a session from a
  terminal that inherited it
 
 The session exported ISTERM=1 to everything it started, and the rc hook's only
