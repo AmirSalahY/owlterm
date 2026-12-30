@@ -1,0 +1,576 @@
+From 73ee70d1554e3abc11d8a061f28a63a2c7ce2993 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 01:18:40 +0200
+Subject: [PATCH 43/43] feat(ui): fit autocomplete into split terminal panes
+
+A fixed-width description could make the whole menu disappear in a split pane, and a short viewport could hide it when too many matches fit the configured page. Fit the menu to the available cells, show details inline in narrow panes, and use the visible page for numbered selection.
+---
+ src/tests/colors.test.ts                      |   3 +-
+ .../__snapshots__/autocomplete.test.ts.snap   |  23 ---
+ src/tests/ui/autocomplete.test.ts             |  17 +-
+ src/tests/utils/suggestionManager.test.ts     |  76 ++++++++
+ src/ui/suggestionManager.ts                   | 170 ++++++++----------
+ src/ui/suggestionRenderer.ts                  |  25 ++-
+ src/ui/utils.ts                               |  37 ++--
+ 7 files changed, 184 insertions(+), 167 deletions(-)
+ delete mode 100644 src/tests/ui/__snapshots__/autocomplete.test.ts.snap
+
+diff --git a/src/tests/colors.test.ts b/src/tests/colors.test.ts
+index b9ca735..fb48adc 100644
+--- a/src/tests/colors.test.ts
++++ b/src/tests/colors.test.ts
+@@ -82,11 +82,12 @@ describe("row colouring", () => {
+   // of that is involved in turning a list of suggestions into styled strings.
+   const render = async (suggestions: { name: string; type?: string; icon?: string }[]): Promise<string> => {
+     const { SuggestionManager } = await import("../ui/suggestionManager.js");
+-    const rows = Object.create(SuggestionManager.prototype)._renderSuggestions(
++    const rows = Object.create(SuggestionManager.prototype)._renderSuggestionRows(
+       suggestions.map((s) => ({ ...s, icon: s.icon ?? "", allNames: [s.name], priority: 50 })),
+       // -1 so no row is selected: the selection bar paints one solid colour over
+       // gutter, icon and label by design, which would mask the tint under test.
+       -1,
++      40,
+     );
+     return Array.isArray(rows) ? rows.join("") : String(rows);
+   };
+diff --git a/src/tests/ui/__snapshots__/autocomplete.test.ts.snap b/src/tests/ui/__snapshots__/autocomplete.test.ts.snap
+deleted file mode 100644
+index 5ab46de..0000000
+--- a/src/tests/ui/__snapshots__/autocomplete.test.ts.snap
++++ /dev/null
+@@ -1,23 +0,0 @@
+-// Jest Snapshot v1, https://goo.gl/fbAQLP
+-
+-exports[`resize recovery restores input and suggestions after becoming too narrow: 21 column view 1`] = `"> git st"`;
+-
+-exports[`resize recovery restores input and suggestions after becoming too narrow: 40 column view 1`] = `"> git st"`;
+-
+-exports[`resize recovery restores input and suggestions after becoming too narrow: initial 80 column view 1`] = `
+-"> git st
+-        ┌──────────────────────────────────────┐┌────────────────────────────┐
+-        │📦  stage                              ││Add file contents to the    │
+-        │📦  status                             ││staging area                │
+-        │📦  stash                              │└────────────────────────────┘
+-        └──────────────────────────────────────┘"
+-`;
+-
+-exports[`resize recovery restores input and suggestions after becoming too narrow: restored 80 column view 1`] = `
+-"> git st
+-        ┌──────────────────────────────────────┐┌────────────────────────────┐
+-        │📦  stage                              ││Add file contents to the    │
+-        │📦  status                             ││staging area                │
+-        │📦  stash                              │└────────────────────────────┘
+-        └──────────────────────────────────────┘"
+-`;
+diff --git a/src/tests/ui/autocomplete.test.ts b/src/tests/ui/autocomplete.test.ts
+index 3b7d1a0..c3afae9 100644
+--- a/src/tests/ui/autocomplete.test.ts
++++ b/src/tests/ui/autocomplete.test.ts
+@@ -18,27 +18,24 @@ describe("resize recovery", () => {
+     await closeSession(terminal);
+   });
+ 
+-  test("restores input and suggestions after becoming too narrow", async () => {
++  test("keeps suggestions visible in split panes and restores the wide layout", async () => {
+     await terminal.type("git st");
+     await terminal.expectText("stage");
+     await terminal.waitIdle();
+     const initialView = (await terminal.text()).trimEnd();
+-    expect(initialView).toMatchSnapshot("initial 80 column view");
+ 
+     await terminal.resize(40, 30);
+-    await terminal.expectText("┘", { not: true });
+-    expect((await terminal.text()).trimEnd()).toMatchSnapshot("40 column view");
++    await terminal.expectText("Add file contents to the staging area", { strict: false });
++    await terminal.expectText("stage");
+ 
+     await terminal.resize(21, 30);
+-    await terminal.expectText("┘", { not: true });
+-    expect((await terminal.text()).trimEnd()).toMatchSnapshot("21 column view");
++    await terminal.expectText("Add file contents…", { strict: false });
++    await terminal.expectText("stage");
+ 
+     await terminal.resize(80, 30);
++    await terminal.expectText("staging area");
+     await terminal.waitIdle();
+-    await terminal.expectText("stage");
+-    const restoredView = (await terminal.text()).trimEnd();
+-    expect(restoredView).toMatchSnapshot("restored 80 column view");
+-    expect(restoredView).toBe(initialView);
++    expect((await terminal.text()).trimEnd()).toBe(initialView);
+   });
+ });
+ 
+diff --git a/src/tests/utils/suggestionManager.test.ts b/src/tests/utils/suggestionManager.test.ts
+index 215fe70..3453867 100644
+--- a/src/tests/utils/suggestionManager.test.ts
++++ b/src/tests/utils/suggestionManager.test.ts
+@@ -1,10 +1,13 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
++import stripAnsi from "strip-ansi";
++
+ import type { ISTerm } from "../../isterm/pty.js";
+ import type { SuggestionBlob } from "../../runtime/model.js";
+ import { Shell } from "../../utils/shell.js";
+ import { SuggestionManager } from "../../ui/suggestionManager.js";
++import { wcswidth } from "../../utils/unicode.js";
+ 
+ const deferred = <T>() => {
+   let resolve!: (value: T) => void;
+@@ -151,3 +154,76 @@ test("hands the up arrow to the shell once the highlight is on the first row", a
+   expect(manager.render("below", 0)).toEqual([]);
+   expect(writes).toEqual([]);
+ });
++
++const makeManager = async (cols: number, suggestions: SuggestionBlob["suggestions"], writes: string[] = []) => {
++  const terminal = {
++    cwd: process.cwd(),
++    cols,
++    write: (data: string) => writes.push(data),
++    getCommandState: () => ({ commandText: "first", cursorTerminated: true, hasOutput: false }),
++    getCursorState: () => ({ cursorX: 0 }),
++  } as unknown as ISTerm;
++  const runtime = Promise.resolve({ getSuggestions: async (): Promise<SuggestionBlob> => ({ suggestions }) });
++  const manager = new SuggestionManager(terminal, Shell.Bash, runtime);
++  await manager.exec();
++  return manager;
++};
++
++test("renders the description inline instead of beside the list on a compact terminal", async () => {
++  const cols = 50;
++  const manager = await makeManager(cols, [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description: "Ship it to production" }]);
++
++  const patches = manager.render("below", 0, 8);
++  const rendered = stripAnsi(patches.map((patch) => patch.data).join("\n"));
++
++  expect(rendered).toContain("deploy");
++  expect(rendered).toContain("Ship it to production");
++  expect(new Set(patches.map((patch) => patch.length)).size).toBe(1);
++  expect(patches.every(({ startX, length }) => startX >= 0 && startX + length <= cols)).toBe(true);
++});
++
++test("pages by the available line budget and maps alt+number to the visible page", async () => {
++  const writes: string[] = [];
++  const names = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
++  const manager = await makeManager(
++    80,
++    names.map((name) => ({ name, allNames: [name], icon: "*", priority: 50 })),
++    writes,
++  );
++  const lines = 5; // border (2) + 3 visible rows
++  const text = () =>
++    stripAnsi(
++      manager
++        .render("below", 0, lines)
++        .map((patch) => patch.data)
++        .join("\n"),
++    );
++
++  expect(manager.render("below", 0, lines)).toHaveLength(lines);
++  expect(text()).toContain("s3");
++  expect(text()).not.toContain("s4");
++
++  const down = { name: "down", sequence: "\u001B[B", shift: false, ctrl: false };
++  for (let i = 0; i < 3; i++) manager.update(down);
++  expect(text()).toContain("s4");
++  expect(text()).not.toContain("s3");
++
++  // The page now shows s4..s6, so alt+2 is s5 — not the second row of the full list.
++  expect(manager.update({ name: "2", sequence: "\u001B2", shift: false, ctrl: false, meta: true })).toBe(true);
++  expect(writes.join("")).toContain("s5");
++  expect(writes.join("")).not.toContain("s2");
++});
++
++test("measures wide characters by display width when fitting description text", async () => {
++  const cols = 50;
++  const description = "美国人".repeat(20);
++  const manager = await makeManager(cols, [{ name: "deploy", allNames: ["deploy"], icon: "*", priority: 50, description }]);
++
++  const patches = manager.render("below", 0, 8);
++  const rows = patches.map((patch) => stripAnsi(patch.data));
++
++  expect(rows.some((row) => row.includes("美国人"))).toBe(true);
++  expect(rows.some((row) => row.includes("…"))).toBe(true);
++  // Every row is exactly as wide as the patch claims, counting wide glyphs as two cells.
++  patches.forEach((patch, i) => expect(wcswidth(rows[i])).toBe(patch.length));
++});
+diff --git a/src/ui/suggestionManager.ts b/src/ui/suggestionManager.ts
+index 6c5a9d7..1505df0 100644
+--- a/src/ui/suggestionManager.ts
++++ b/src/ui/suggestionManager.ts
+@@ -29,7 +29,7 @@ let sizeOverride: number | undefined;
+ const MIN_SIZE = 1;
+ const MAX_SIZE = 20;
+ 
+-const getMaxSuggestions = () => sizeOverride ?? getConfig().maxSuggestions ?? 5;
++const getMaxSuggestions = () => sizeOverride ?? Math.max(MIN_SIZE, Math.floor(getConfig().maxSuggestions ?? 5));
+ 
+ /** Returns true if the size actually changed, so a no-op keypress isn't swallowed. */
+ const resizeSuggestions = (delta: number): boolean => {
+@@ -47,9 +47,12 @@ export const resetSizeOverride = () => {
+ const suggestionWidth = 40;
+ const descriptionWidth = 30;
+ const descriptionHeight = 5;
+-const borderWidth = 2;
+-export const getMaxLines = () => borderWidth + Math.max(getMaxSuggestions(), descriptionHeight) + 1; // accounts when there is a unhandled newline at the end of the command
+-export const MIN_WIDTH = borderWidth + descriptionWidth;
++const borderSize = 2;
++const inlineDescriptionLines = 2;
++const isCompact = (columns: number) => columns < suggestionWidth + descriptionWidth;
++// Leave one spare row for a trailing shell newline.
++export const getMaxLines = (columns = Infinity) =>
++  borderSize + (isCompact(columns) ? getMaxSuggestions() + inlineDescriptionLines : Math.max(getMaxSuggestions(), descriptionHeight)) + 1;
+ 
+ export type KeyPressEvent = [string | null | undefined, KeyPress];
+ 
+@@ -134,6 +137,7 @@ export class SuggestionManager {
+    * gesture, not a preference.
+    */
+   #descriptionHidden: boolean = false;
++  #visiblePageSize = getMaxSuggestions();
+   #abortController?: AbortController;
+   #runtime?: Promise<SuggestionRuntime>;
+   #requestVersion = 0;
+@@ -238,25 +242,21 @@ export class SuggestionManager {
+     return { border, borderHighlight, surface, corners };
+   }
+ 
+-  private _renderArgumentDescription(description: string | undefined) {
+-    if (!description) return [];
+-    const { description: descriptionColor } = getConfig().theme;
+-    return renderBox([chalk.hex(descriptionColor)(truncateText(description, descriptionWidth - borderWidth))], descriptionWidth, this._boxStyle());
+-  }
+-
+-  private _renderDescription(description: string | undefined) {
+-    if (!description) return "";
++  private _renderDescription(description: string, width: number, height: number): string[] {
+     const { description: descriptionColor } = getConfig().theme;
+     return renderBox(
+-      truncateMultilineText(description, descriptionWidth - borderWidth, descriptionHeight).map((line) => chalk.hex(descriptionColor)(line)),
+-      descriptionWidth,
++      truncateMultilineText(description, width - borderSize, height).map((line) => chalk.hex(descriptionColor)(line)),
++      width,
+       this._boxStyle(),
+     );
+   }
+ 
+-  private _renderSuggestions(suggestions: Suggestion[], activeSuggestionIdx: number) {
++  private _renderSuggestionRows(suggestions: Suggestion[], activeSuggestionIdx: number, width: number) {
+     const { activeBackground, activeForeground, foreground, pointer, colorByType, types } = getConfig().theme;
+-    const inner = suggestionWidth - borderWidth;
++    const inner = width - borderSize;
++    const marker = truncateText(pointer, 2).trimEnd();
++    const gutterWidth = wcswidth(marker) + 2;
++    const iconWidth = Math.min(Math.max(...suggestions.map(({ icon }) => (icon ? wcswidth(icon) + 1 : 0))), 4);
+ 
+     /**
+      * Row colour for an unselected suggestion.
+@@ -270,48 +270,14 @@ export class SuggestionManager {
+       return tint ? tint : foreground;
+     };
+ 
+-    return renderBox(
+-      suggestions.map((suggestion, idx) => {
+-        const active = idx == activeSuggestionIdx;
+-        // A fixed-width gutter on EVERY row, not just the active one — otherwise the
+-        // pointer shifts the text sideways as the selection moves.
+-        const gutter = active ? ` ${pointer} ` : "   ";
+-        const icon = suggestion.icon ? `${suggestion.icon} ` : "";
+-        const prefix = gutter + icon;
+-        // Padded here rather than by truncating the whole row, because the row is
+-        // about to be split into differently coloured segments and truncateText
+-        // measures display width — ANSI codes inside would throw the count off.
+-        const label = truncateText(suggestion.name, Math.max(inner - wcswidth(prefix), 0));
+-        if (active) {
+-          // One span across gutter, icon and label: the selection is a solid bar,
+-          // and dimming the icon against systemBlue would just look muddy.
+-          return chalk
+-            .bgHex(activeBackground)
+-            .hex(activeForeground)
+-            .bold(prefix + label);
+-        }
+-        const color = labelColor(suggestion.type);
+-        return chalk.hex(color)(prefix + label);
+-      }),
+-      suggestionWidth,
+-      this._boxStyle(),
+-    );
+-  }
+-
+-  private _calculatePadding(description: string, cursorX: number): { padding: number; swapDescription: boolean } {
+-    const wrappedPadding = cursorX % this.#term.cols;
+-    const maxPadding = description.length !== 0 ? this.#term.cols - suggestionWidth - descriptionWidth : this.#term.cols - suggestionWidth;
+-    const swapDescription = wrappedPadding > maxPadding && description.length !== 0;
+-    const swappedPadding = swapDescription ? Math.max(wrappedPadding - descriptionWidth, 0) : wrappedPadding;
+-    const padding = Math.min(Math.min(wrappedPadding, swappedPadding), maxPadding);
+-    return { padding, swapDescription };
+-  }
+-
+-  private _calculateRowPadding(padding: number, swapDescription: boolean, suggestionContent?: string, descriptionContent?: string): number {
+-    if (swapDescription) {
+-      return descriptionContent == null ? padding + descriptionWidth : padding;
+-    }
+-    return suggestionContent == null ? padding + suggestionWidth : padding;
++    return suggestions.map((suggestion, idx) => {
++      const active = idx === activeSuggestionIdx;
++      const gutter = active ? ` ${marker} ` : " ".repeat(gutterWidth);
++      const icon = iconWidth > 0 ? truncateText(suggestion.icon ?? "", iconWidth - 1) + " " : "";
++      const label = truncateText(suggestion.name, inner - gutterWidth - iconWidth);
++      const row = gutter + icon + label;
++      return active ? chalk.bgHex(activeBackground).hex(activeForeground).bold(row) : chalk.hex(labelColor(suggestion.type))(row);
++    });
+   }
+ 
+   async exec(): Promise<boolean> {
+@@ -329,49 +295,57 @@ export class SuggestionManager {
+     return requested;
+   }
+ 
+-  render(direction: "above" | "below", cursorX: number): ISTermPatch[] {
+-    if (!this.#suggestBlob) {
+-      return [];
+-    }
++  render(direction: "above" | "below", cursorX: number, availableLines = getMaxLines(this.#term.cols)): ISTermPatch[] {
++    const columns = this.#term.cols;
++    const bodyHeight = availableLines - borderSize;
++    if (!this.#suggestBlob || columns < 12 || bodyHeight < 1) return [];
+     const { suggestions, argumentDescription } = this.#suggestBlob;
+-
+-    const maxSuggestions = getMaxSuggestions();
+-    const page = Math.min(Math.floor(this.#activeSuggestionIdx / maxSuggestions) + 1, Math.floor(suggestions.length / maxSuggestions) + 1);
+-    const pagedSuggestions = suggestions.filter((_, idx) => idx < page * maxSuggestions && idx >= (page - 1) * maxSuggestions);
+-    const activePagedSuggestionIndex = this.#activeSuggestionIdx % maxSuggestions;
+-    const activeDescription = this.#descriptionHidden ? "" : pagedSuggestions.at(activePagedSuggestionIndex)?.description || argumentDescription || "";
+-    const { swapDescription, padding } = this._calculatePadding(activeDescription, cursorX);
+-
+-    if (suggestions.length <= this.#activeSuggestionIdx) {
+-      this.#activeSuggestionIdx = Math.max(suggestions.length - 1, 0);
++    const activeDescription = this.#descriptionHidden ? "" : suggestions[this.#activeSuggestionIdx]?.description || argumentDescription || "";
++    const anchor = Math.min(cursorX, columns - 1);
++    if (suggestions.length === 0) {
++      if (!activeDescription) return [];
++      const width = Math.min(descriptionWidth, columns);
++      const startX = Math.min(anchor, columns - width);
++      return this._renderDescription(activeDescription, width, 1).map((data) => ({ startX, length: width, data }));
+     }
+ 
+-    if (pagedSuggestions.length == 0) {
+-      if (argumentDescription != null) {
+-        return this._renderArgumentDescription(argumentDescription).map((row) => ({ startX: padding, length: descriptionWidth, data: row }));
+-      }
+-      return [];
++    this.#visiblePageSize = Math.min(getMaxSuggestions(), bodyHeight);
++    const pageStart = this.#activeSuggestionIdx - (this.#activeSuggestionIdx % this.#visiblePageSize);
++    const page = suggestions.slice(pageStart, pageStart + this.#visiblePageSize);
++    const compact = isCompact(columns);
++    const width = compact ? Math.min(54, columns) : Math.min(54, suggestionWidth + Math.max(0, columns - 80));
++    const rows = this._renderSuggestionRows(page, this.#activeSuggestionIdx - pageStart, width);
++
++    if (compact && activeDescription && bodyHeight - rows.length >= inlineDescriptionLines) {
++      const inner = width - borderSize;
++      const { border, description } = getConfig().theme;
++      const divider = chalk.hex(border)("─".repeat(inner));
++      const detail = chalk.hex(description)(" " + truncateMultilineText(activeDescription, inner - 1, 1)[0]);
++      if (direction === "above") rows.unshift(detail, divider);
++      else rows.push(divider, detail);
+     }
+-    const descriptionUI = this._renderDescription(activeDescription);
+-    const suggestionUI = this._renderSuggestions(pagedSuggestions, activePagedSuggestionIndex);
+-    const ui = [];
+-    const maxRows = Math.max(descriptionUI.length, suggestionUI.length);
+-    for (let i = 0; i < maxRows; i++) {
+-      const [suggestionUIRow, descriptionUIRow] =
+-        direction == "above"
+-          ? [suggestionUI[i - maxRows + suggestionUI.length], descriptionUI[i - maxRows + descriptionUI.length]]
+-          : [suggestionUI[i], descriptionUI[i]];
+-
+-      const data = swapDescription ? (descriptionUIRow ?? "") + (suggestionUIRow ?? "") : (suggestionUIRow ?? "") + (descriptionUIRow ?? "");
+-      const rowPadding = this._calculateRowPadding(padding, swapDescription, suggestionUIRow, descriptionUIRow);
+-
+-      ui.push({
+-        startX: rowPadding,
+-        length: (suggestionUIRow == null ? 0 : suggestionWidth) + (descriptionUIRow == null ? 0 : descriptionWidth),
+-        data: data,
+-      });
++
++    const list = renderBox(rows, width, this._boxStyle());
++    if (compact || !activeDescription) {
++      const startX = Math.min(anchor, columns - width);
++      return list.map((data) => ({ startX, length: width, data }));
+     }
+-    return ui;
++
++    const details = this._renderDescription(activeDescription, descriptionWidth, Math.min(descriptionHeight, bodyHeight));
++    const detailsFirst = anchor + width + descriptionWidth > columns;
++    const startX = Math.min(Math.max(0, anchor - (detailsFirst ? descriptionWidth : 0)), columns - width - descriptionWidth);
++    const [left, right] = detailsFirst ? [details, list] : [list, details];
++    const [leftWidth, rightWidth] = detailsFirst ? [descriptionWidth, width] : [width, descriptionWidth];
++    const height = Math.max(left.length, right.length);
++    return Array.from({ length: height }, (_, i) => {
++      const leftRow = left[direction === "above" ? i - height + left.length : i];
++      const rightRow = right[direction === "above" ? i - height + right.length : i];
++      return {
++        startX: leftRow == null ? startX + leftWidth : startX,
++        length: (leftRow == null ? 0 : leftWidth) + (rightRow == null ? 0 : rightWidth),
++        data: (leftRow ?? "") + (rightRow ?? ""),
++      };
++    });
+   }
+ 
+   /**
+@@ -425,7 +399,7 @@ export class SuggestionManager {
+     if (!press.meta || press.ctrl || !this.#suggestBlob) return undefined;
+     if (!/^[1-9]$/.test(press.name)) return undefined;
+ 
+-    const max = getMaxSuggestions();
++    const max = this.#visiblePageSize;
+     const pageStart = Math.floor(this.#activeSuggestionIdx / max) * max;
+     const index = pageStart + (Number(press.name) - 1);
+     return index < this.#suggestBlob.suggestions.length && index - pageStart < max ? index : undefined;
+@@ -559,7 +533,7 @@ export class SuggestionManager {
+       }
+       this.#activeSuggestionIdx -= 1;
+     } else if (matches(keyPress, b.nextSuggestion)) {
+-      this.#activeSuggestionIdx = Math.min(this.#activeSuggestionIdx + 1, (this.#suggestBlob?.suggestions.length ?? 1) - 1);
++      this.#activeSuggestionIdx = Math.min(this.#activeSuggestionIdx + 1, Math.max(this.#suggestBlob.suggestions.length - 1, 0));
+     } else if (matches(keyPress, b.toggleDescription)) {
+       this.#descriptionHidden = !this.#descriptionHidden;
+     } else if (matches(keyPress, b.increaseSize) || matches(keyPress, b.decreaseSize)) {
+diff --git a/src/ui/suggestionRenderer.ts b/src/ui/suggestionRenderer.ts
+index 315cb5c..e929930 100644
+--- a/src/ui/suggestionRenderer.ts
++++ b/src/ui/suggestionRenderer.ts
+@@ -38,6 +38,7 @@ export class SuggestionRenderer {
+   readonly #cache: RenderCache = {};
+   #visible = false;
+   #direction: Direction;
++  #paintedLines = 0;
+   #skipNextPtyRender = false;
+   #resizeRepaint?: NodeJS.Timeout;
+   #resizePending = false;
+@@ -87,10 +88,6 @@ export class SuggestionRenderer {
+       return;
+     }
+ 
+-    // inline redrawing apps (ink based clis, progress bars, etc.) flip the direction on every frame, so only clear when a suggestion is rendered
+-    if (this.#visible && this.#direction !== snapshot.layout.direction) {
+-      this.#clearPreviousDirection(snapshot);
+-    }
+     this.#render(data, preserveDuringBackspaceEcho, snapshot);
+   }
+ 
+@@ -108,7 +105,7 @@ export class SuggestionRenderer {
+   }
+ 
+   #layout(cursor: CursorState): RenderSnapshot["layout"] {
+-    const maxLines = getMaxLines();
++    const maxLines = getMaxLines(this.#term.cols);
+     const { remainingLines, cursorY } = cursor;
+     const direction = remainingLines >= maxLines ? "below" : cursorY >= maxLines ? "above" : remainingLines >= cursorY ? "below" : "above";
+     const lines = direction === "above" ? Math.min(maxLines, cursorY) : Math.min(maxLines, remainingLines);
+@@ -133,9 +130,15 @@ export class SuggestionRenderer {
+         cursor: { hidden: cursorHidden, shift: cursorShift, cursorX },
+         command,
+       } = snapshot;
+-      const suggestions = this.#suggestions.render(direction, cursorX);
++      const suggestions = this.#suggestions.render(direction, cursorX, lines);
+       const fitsViewport = suggestions.length <= lines && suggestions.every(({ startX, length }) => startX >= 0 && startX + length <= this.#term.cols);
+ 
++      // A smaller viewport or page can leave previously painted rows beyond the new patch.
++      if (previouslyVisible && (this.#direction !== direction || lines < this.#paintedLines) && this.#cache.clear != null) {
++        this.#writeOutput(this.#cache.clear);
++        this.#resetCache();
++      }
++
+       if (!fitsViewport || (!previouslyVisible && suggestions.length === 0)) {
+         if (previouslyVisible && this.#cache.clear != null) {
+           this.#writeOutput(this.#cache.clear);
+@@ -167,6 +170,7 @@ export class SuggestionRenderer {
+       this.#cache.clear = showSuggestions ? this.#clearOutput(direction, snapshot) : undefined;
+       this.#visible = showSuggestions;
+       this.#direction = direction;
++      this.#paintedLines = lines;
+     } finally {
+       endTiming("ui.render", renderTiming);
+     }
+@@ -197,7 +201,8 @@ export class SuggestionRenderer {
+     const {
+       cursor: { hidden: cursorHidden, cursorY, remainingLines },
+     } = snapshot;
+-    const lines = direction === "above" ? Math.min(getMaxLines(), cursorY) : Math.min(getMaxLines(), remainingLines);
++    const maxLines = getMaxLines(this.#term.cols);
++    const lines = direction === "above" ? Math.min(maxLines, cursorY) : Math.min(maxLines, remainingLines);
+     const patch = this.#term.getPatch(lines, [], direction, bufferType);
+     const showCursor = cursorHidden ? "" : ansi.cursorShow;
+     const { cursorSavePosition, cursorRestorePosition } = this.#cursorPositionSequences;
+@@ -208,12 +213,6 @@ export class SuggestionRenderer {
+     return ansi.cursorHide + cursorSavePosition + ansi.cursorNextLine + patch + cursorRestorePosition + showCursor;
+   }
+ 
+-  #clearPreviousDirection(snapshot: RenderSnapshot): void {
+-    const previousDirection = snapshot.layout.direction === "above" ? "below" : "above";
+-    this.#writeOutput(this.#clearOutput(previousDirection, snapshot));
+-    this.#resetCache();
+-  }
+-
+   #clearNormalBufferSuggestions(): void {
+     if (!this.#visible) return;
+     const clearOutput = this.#cache.clear ?? this.#clearOutput(this.#direction, this.#snapshot("normal"), "normal");
+diff --git a/src/ui/utils.ts b/src/ui/utils.ts
+index bb9898b..4c73e43 100644
+--- a/src/ui/utils.ts
++++ b/src/ui/utils.ts
+@@ -63,33 +63,26 @@ export const truncateMultilineText = (description: string, width: number, maxHei
+   });
+   const lines = wrappedText.split("\n");
+   const truncatedLines = lines.slice(0, maxHeight);
+-  if (lines.length > maxHeight) {
+-    truncatedLines[maxHeight - 1] = [...truncatedLines[maxHeight - 1]].slice(0, -1).join("") + "…";
+-  }
+-  return truncatedLines.map((line) => line.padEnd(width));
++  return truncatedLines.map((line, index) =>
++    lines.length > maxHeight && index === maxHeight - 1 ? truncateText(line.trimEnd(), width, true) : truncateText(line, width),
++  );
+ };
+ 
+ const wcPadEnd = (text: string, width: number, char = " "): string => text + char.repeat(Math.max(width - wcswidth(text), 0));
+ 
+-const wcPoints = (text: string, length: number): [string, boolean] => {
+-  const points = [...text];
+-  const accPoints = [];
+-  let accWidth = 0;
+-  for (const point of points) {
+-    const width = wcswidth(point);
+-    if (width + accWidth > length) {
+-      return wcswidth(accPoints.join("")) < length ? [accPoints.join(""), true] : [accPoints.slice(0, -1).join(""), true];
+-    }
+-    accPoints.push(point);
+-    accWidth += width;
+-  }
+-  return [accPoints.join(""), false];
+-};
+-
+ /**
+  * Truncates the text to the given width
+  */
+-export const truncateText = (text: string, width: number) => {
+-  const [points, truncated] = wcPoints(text, width);
+-  return !truncated ? wcPadEnd(text, width) : wcPadEnd(points + "…", width);
++export const truncateText = (text: string, width: number, addEllipsis = false) => {
++  if (width <= 0) return "";
++  if (!addEllipsis && wcswidth(text) <= width) return wcPadEnd(text, width);
++
++  let remaining = width - 1;
++  let prefix = "";
++  for (const point of text) {
++    remaining -= wcswidth(point);
++    if (remaining < 0) break;
++    prefix += point;
++  }
++  return wcPadEnd(prefix + "…", width);
+ };
+-- 
+2.51.0
+

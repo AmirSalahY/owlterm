@@ -93,6 +93,11 @@ Rows are tinted by kind — folders, files, subcommands, options and args each
 get their own color — and icons come from Codicons, plain Unicode, or emoji,
 picked automatically for what your terminal can render.
 
+The dropdown adapts to split panes. Narrow panes show the description inside
+the dropdown when space allows, and short panes show fewer suggestions per
+page. Arrow keys move through the full list, and Alt+number targets the current
+page.
+
 ![Folder rows tinted by type](docs/img/dropdown-types.png)
 
 ```toml
