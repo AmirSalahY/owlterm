@@ -1,7 +1,7 @@
 From 99d970fa12b9a1004dba4f5f9bd0051d8a525d24 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 01:55:03 +0200
-Subject: [PATCH 45/47] Keep the automatic icon theme compatible with a
+Subject: [PATCH 45/48] Keep the automatic icon theme compatible with a
  symbols-only font
 
 The installer can add Codicon glyphs as an editor font fallback. A symbols-only font does not mean a native terminal is using it, so retain Unicode there unless a full Nerd Font is also available.

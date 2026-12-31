@@ -1,0 +1,82 @@
+From f29209aa013d98aa4953e466ed543016f9a47286 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 02:28:22 +0200
+Subject: [PATCH 48/48] Use the branch icon for Git branch completions
+
+The bundled Git list generator marks branch results with emoji and leaves them untyped. Mark the generated branches so they follow the chosen icon set and keep files and other Git results distinct.
+---
+ src/runtime/suggestion.ts         | 16 +++++++++++-----
+ src/tests/runtime/runtime.test.ts | 16 ++++++++++++++++
+ 2 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/src/runtime/suggestion.ts b/src/runtime/suggestion.ts
+index 2f509f7..2b022ab 100644
+--- a/src/runtime/suggestion.ts
++++ b/src/runtime/suggestion.ts
+@@ -13,7 +13,7 @@ import { getConfig } from "../utils/config.js";
+ import { rankingBoost, recencyPriority, lastUsedAt } from "../utils/frecency.js";
+ // Re-exported for the many call sites (and tests) that reach for icons via this module.
+ export { SuggestionIcons, NerdFontIcons, getIcon, resolveIconStyle } from "./icons.js";
+-import { getIcon } from "./icons.js";
++import { getIcon, SuggestionIcons } from "./icons.js";
+ 
+ const getLong = (suggestion: Fig.SingleOrArray<string>): string => {
+   return suggestion instanceof Array ? suggestion.reduce((p, c) => (p.length > c.length ? p : c)) : suggestion;
+@@ -153,8 +153,8 @@ const generatorSuggestions = async (
+   signal?.throwIfAborted();
+   return (
+     await Promise.all(
+-      generators.map(async (generator) =>
+-        filter<Fig.Suggestion>(
++      generators.map(async (generator) => {
++        const matches = filter<Fig.Suggestion>(
+           (await getGeneratorSuggestions(generator, tokens, activeToken, cwd, debounce, signal)).map((suggestion) => ({
+             ...suggestion,
+             priority: suggestion.priority ?? 60,
+@@ -162,8 +162,14 @@ const generatorSuggestions = async (
+           filterStrategy,
+           generator.getQueryTerm == null ? partialCmd : getGeneratorQueryTerm(generator, activeToken),
+           undefined,
+-        ),
+-      ),
++        );
++        // The bundled Git spec uses literal emoji for untyped branch results.
++        // Identify them by their generator so files, tags and commits keep their own icons.
++        const script = generator.script;
++        const listsBranches = Array.isArray(script) && script[0] === "git" && script.slice(1).find((arg) => !arg.startsWith("-")) === "branch";
++        if (!listsBranches) return matches;
++        return matches.map((suggestion) => ({ ...suggestion, type: "branch" as const, icon: SuggestionIcons.Branch }));
++      }),
+     )
+   ).flat();
+ };
+diff --git a/src/tests/runtime/runtime.test.ts b/src/tests/runtime/runtime.test.ts
+index 5dccbc2..adb950f 100644
+--- a/src/tests/runtime/runtime.test.ts
++++ b/src/tests/runtime/runtime.test.ts
+@@ -128,6 +128,22 @@ describe(`getSubcommandSuggestions`, () => {
+     });
+   });
+ 
++  test("distinguishes branch and file icons in git checkout suggestions", async () => {
++    const cwd = makeGitRepo();
++    try {
++      fs.writeFileSync(path.join(cwd, "manifest.json"), "{}\n");
++      const result = await getSuggestions("git checkout ma", cwd, Shell.Bash);
++      expect(result?.suggestions).toEqual(
++        expect.arrayContaining([
++          expect.objectContaining({ name: "main", type: "branch", icon: SuggestionIcons.Branch, description: "Current branch" }),
++          expect.objectContaining({ name: "manifest.json", type: "file", icon: SuggestionIcons.File }),
++        ]),
++      );
++    } finally {
++      fs.rmSync(cwd, { recursive: true, force: true });
++    }
++  });
++
+   afterAll(async () => await getCommandSuggestionsCleanup());
+ });
+ 
+-- 
+2.51.0
+
