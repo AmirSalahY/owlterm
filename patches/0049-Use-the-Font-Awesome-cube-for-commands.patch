@@ -1,0 +1,42 @@
+From 99cf489d702497677b6ad8568e5354c04ccadf69 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 02:30:56 +0200
+Subject: [PATCH 49/49] Use the Font Awesome cube for commands
+
+Give commands a compact glyph that is distinct from the shell prompt.
+---
+ src/runtime/icons.ts            | 2 +-
+ src/tests/runtime/icons.test.ts | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/runtime/icons.ts b/src/runtime/icons.ts
+index ca59128..8ade0d2 100644
+--- a/src/runtime/icons.ts
++++ b/src/runtime/icons.ts
+@@ -17,7 +17,7 @@ type IconSet = Record<IconKey, string>;
+ const fontAwesomeIcons: IconSet = {
+   File: "\uf15b",
+   Folder: "\uf07b",
+-  Subcommand: "\uf120",
++  Subcommand: "\uf1b2", // fa-cube
+   Option: "\uf024",
+   Argument: "\uf1de",
+   Mixin: "\uf0c1",
+diff --git a/src/tests/runtime/icons.test.ts b/src/tests/runtime/icons.test.ts
+index 45a5284..d24822f 100644
+--- a/src/tests/runtime/icons.test.ts
++++ b/src/tests/runtime/icons.test.ts
+@@ -73,8 +73,9 @@ describe("icon sets", () => {
+     });
+   });
+ 
+-  it("uses the Font Awesome glyphs for folder, file, option and branch under auto", () => {
++  it("uses the Font Awesome glyphs for commands, folders, files, options and branches under auto", () => {
+     withAuto(true, () => {
++      expect(getIcon(undefined, "subcommand")).toEqual("\uf1b2");
+       expect(getIcon(undefined, "folder")).toEqual("\uf07b");
+       expect(getIcon(undefined, "file")).toEqual("\uf15b");
+       expect(getIcon(undefined, "option")).toEqual("\uf024");
+-- 
+2.51.0
+
