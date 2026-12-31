@@ -89,18 +89,15 @@ Run `owlterm --help` for this table in the terminal.
 
 ## 🎨 Theming
 
-Rows are tinted by kind — folders, files, subcommands, options and args each
-get their own color — and icons come from Codicons, plain Unicode, or emoji,
-picked automatically for what your terminal can render. When you type part of
-a suggestion, the dropdown underlines the matching text. Set `icons = "codicon"`
-if your terminal uses a Nerd Font and you want to choose Codicons explicitly.
+Rows are tinted by kind, and the dropdown underlines the text that matches what
+you typed. The automatic theme uses Font Awesome when Owlterm detects Nerd Font
+support and Unicode otherwise. Set `icons = "codicon"` for the outline icon set.
 
 Install and update both install [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly)
 for your user account. Setup adds it as a terminal font fallback in existing
 VS Code, VS Code Insiders, Cursor, VSCodium, and Windsurf user settings. If your
 editor was open during setup, restart it to load the font. In other terminals,
-choose a Nerd Font in the terminal's font settings for Codicons. Auto mode uses
-Unicode icons when it can't detect Codicon support.
+choose a Nerd Font in the terminal's font settings to enable Font Awesome.
 
 Set `OWLTERM_INSTALL_CODICONS=0` when running the installer, `npm run setup`, or
 `owlterm update` to skip font installation and editor configuration.
@@ -115,7 +112,7 @@ page.
 ```toml
 # ~/.config/inshellisense/rc.toml
 [theme]
-icons = "auto"        # "auto" | "codicon" | "unicode" | "emoji" | "none"
+icons = "auto"        # "auto" | "fontawesome" | "codicon" | "unicode" | "emoji" | "none"
 colorByType = true     # tint each row by what it is
 surface = "clear"      # "clear" (glass, shows your terminal's blur) or a hex fill
 ```

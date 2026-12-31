@@ -133,7 +133,7 @@ export async function setupCodicons({
   download = fetch,
 } = {}) {
   if (env.OWLTERM_INSTALL_CODICONS === "0") {
-    ok("Skipping Codicon setup (OWLTERM_INSTALL_CODICONS=0)");
+    ok("Skipping terminal icon setup (OWLTERM_INSTALL_CODICONS=0)");
     return;
   }
   const layout = locations(home, platform, env);

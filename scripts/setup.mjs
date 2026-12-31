@@ -16,7 +16,7 @@
 //      any leftover `is` link from before the rename
 //   8. write (or tell you how to merge) ~/.config/inshellisense/rc.toml with the
 //      absolute specs path for THIS machine
-//   9. install the Codicon fallback font and configure supported editors
+//   9. install the terminal icon font and configure supported editors
 import { execFileSync as run } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -342,7 +342,7 @@ step(8, "Configuring specs path");
 useFrecency = ${DEFAULT_CONFIG.useFrecency}
 
 [theme]
-icons = ${tomlString(DEFAULT_CONFIG.theme.icons)}     # "auto" | "nerd" | "unicode" | "emoji" | "none"
+icons = ${tomlString(DEFAULT_CONFIG.theme.icons)}     # "auto" | "fontawesome" | "codicon" | "unicode" | "emoji" | "none"
 surface = ${tomlString(DEFAULT_CONFIG.theme.surface)}  # "clear" lets your terminal's transparency/blur show through
 
 [specs]
@@ -373,11 +373,11 @@ path = ["${SPECS_BUILD}"]
   }
 }
 
-step(9, "Setting up Codicons");
+step(9, "Setting up terminal icons");
 try {
   await setupCodicons({ ok, warn });
 } catch (error) {
-  warn(`could not finish Codicon setup: ${error.message}`);
+  warn(`could not finish terminal icon setup: ${error.message}`);
   warn("The automatic icon theme can use Unicode. Re-run setup to retry.");
 }
 

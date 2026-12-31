@@ -1,7 +1,7 @@
 From b791787eb312b2a8bf0ee484e86af8268c2bf0a1 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 02:00:38 +0200
-Subject: [PATCH 46/46] Use the public npm registry for mirrored dependencies
+Subject: [PATCH 46/47] Use the public npm registry for mirrored dependencies
 
 Clean installs can fail before setup reaches the build when the upstream package mirror redirects to an unavailable blob host. Resolve the same locked tarballs through npm while preserving all existing integrity checks.
 ---
