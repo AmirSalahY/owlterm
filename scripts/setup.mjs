@@ -299,6 +299,11 @@ step(7, "Regenerating the shell init scripts");
   } catch (e) {
     warn(`could not regenerate init scripts: ${e.message}`);
   }
+  try {
+    sh(process.execPath, [path.join(ROOT, "scripts", "shell-init.mjs"), "--refresh"]);
+  } catch (e) {
+    warn(`could not refresh installed Owlterm shell hooks: ${e.message}`);
+  }
 
   // Retire links from before a rename (`is` -> `termauto` -> `owlterm`), but only
   // once the replacement is in place and only if it is ours — an unrelated

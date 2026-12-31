@@ -21,7 +21,7 @@
 // may not be found at all — on Ubuntu/WSL with nvm that is the normal case. So
 // the launcher is called by absolute path, and it runs on the node setup pinned.
 //
-// Usage: node scripts/shell-init.mjs [zsh|bash ...] [--dry-run] [--remove]
+// Usage: node scripts/shell-init.mjs [zsh|bash ...] [--dry-run] [--remove|--refresh]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,7 +46,7 @@ const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 //       tooling runs `zsh -i -c ...` and `bash -ic ...` to read the
 //       environment, and would hang waiting on the PTY. zsh does NOT put `c`
 //       in $- for `zsh -i -c`, so ZSH_EXECUTION_STRING is the reliable test.
-//   ISTERM_PID set, ISTERM_TTY not yet
+//   ISTERM=1 and ISTERM_PID matches the shell's parent
 //       this shell IS the owlterm session (the engine sets ISTERM_PID for the
 //       shell it spawns). Record its tty and carry on with the rc file.
 //   ISTERM_TTY equal to this shell's tty
@@ -67,9 +67,9 @@ const BLOCKS = {
 # It execs the wrapper and never returns, so the rest of this file runs once,
 # inside the wrapped shell. OWLTERM_OFF=1 skips it for one terminal.
 if [[ -o interactive && -z "$ZSH_EXECUTION_STRING" && -t 0 && -t 1 && "$TERM" != dumb && -z "$VSCODE_RESOLVING_ENVIRONMENT" && -z "$OWLTERM_OFF" ]]; then
-  if [[ -n "$ISTERM_PID" && -z "$ISTERM_TTY" ]]; then
+  if [[ "$ISTERM" == 1 && "$ISTERM_PID" == "$PPID" ]]; then
     export ISTERM_TTY="$TTY"
-  elif [[ -z "$ISTERM" || "$ISTERM_TTY" != "$TTY" ]] && [[ -x ${q(launcher)} ]]; then
+  elif [[ "$ISTERM" != 1 || "$ISTERM_TTY" != "$TTY" ]] && [[ -x ${q(launcher)} ]]; then
     unset ISTERM ISTERM_PID ISTERM_TTY
     export PATH=${q(binDir)}:"$PATH"
     if [[ -o login ]]; then ${q(launcher)} -s zsh --login && exit; else ${q(launcher)} -s zsh && exit; fi
@@ -88,9 +88,9 @@ ${END}
 if [ -n "\${BASH_VERSION:-}" ]; then
   case $- in *c*) ;; *i*)
     if [[ -t 0 && -t 1 && "$TERM" != dumb && -z "\${VSCODE_RESOLVING_ENVIRONMENT:-}" && -z "\${OWLTERM_OFF:-}" ]]; then
-      if [[ -n "\${ISTERM_PID:-}" && -z "\${ISTERM_TTY:-}" ]]; then
+      if [[ "\${ISTERM:-}" == 1 && "\${ISTERM_PID:-}" == "$PPID" ]]; then
         export ISTERM_TTY="$(tty 2>/dev/null)"
-      elif [[ -z "\${ISTERM:-}" || "\${ISTERM_TTY:-}" != "$(tty 2>/dev/null)" ]] && [[ -x ${q(launcher)} ]]; then
+      elif [[ "\${ISTERM:-}" != 1 || "\${ISTERM_TTY:-}" != "$(tty 2>/dev/null)" ]] && [[ -x ${q(launcher)} ]]; then
         unset ISTERM ISTERM_PID ISTERM_TTY
         export PATH=${q(binDir)}:"$PATH"
         if shopt -q login_shell; then ${q(launcher)} -s bash --login && exit; else ${q(launcher)} -s bash && exit; fi
@@ -112,10 +112,12 @@ ${END}
  * ~/.bashrc, so there it is covered; macOS's usually doesn't, which is why the
  * bash hook used to do nothing there at all.
  */
-const targets = (shell) => {
+const bashLoginFiles = [".bash_profile", ".bash_login", ".profile"].map((file) => path.join(home, file));
+const targets = (shell, refresh) => {
   if (shell === "zsh") return [path.join(home, ".zshrc")];
   const files = [path.join(home, ".bashrc")];
-  const login = [".bash_profile", ".bash_login", ".profile"].map((f) => path.join(home, f)).find((f) => fs.existsSync(f));
+  if (refresh) return files.concat(bashLoginFiles);
+  const login = bashLoginFiles.find((file) => fs.existsSync(file));
   if (login == null) {
     // Creating ~/.bash_profile on Linux would shadow the ~/.profile a login
     // shell is meant to read; on macOS there is nothing to shadow.
@@ -172,6 +174,7 @@ const withoutBlock = (body) => {
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const remove = args.includes("--remove");
+const refresh = args.includes("--refresh");
 const has = (cmd) => {
   try {
     execFileSync("sh", ["-c", `command -v ${cmd}`], { stdio: "pipe" });
@@ -208,9 +211,10 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 let failed = false;
 
 for (const shell of shells) {
-  for (const rc of targets(shell)) {
+  for (const rc of targets(shell, refresh)) {
     const original = fs.existsSync(rc) ? fs.readFileSync(rc, "utf-8") : "";
     const { found, text } = withoutBlock(original);
+    if (refresh && (!found || !original.includes(q(LAUNCHER)))) continue;
     // Everything that isn't ours stays byte for byte, trailing blank lines included.
     const rest = text.replace(/^\n+/, "");
     const block = BLOCKS[shell](LAUNCHER, binDir);
@@ -249,7 +253,7 @@ for (const shell of shells) {
 }
 
 if (failed) process.exit(1);
-if (!remove && !dryRun) {
+if (!remove && !dryRun && !refresh) {
   console.log(`\nOpen a NEW terminal, then type \`git ch\` — the dropdown should appear.`);
   console.log(`Skip it for one terminal: OWLTERM_OFF=1.  Remove it: npm run shell-init -- --remove`);
 }
