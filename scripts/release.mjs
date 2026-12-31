@@ -95,6 +95,7 @@ const preflight = (tag) => {
 
 const fetchLatestTag = async () => {
   const response = await fetch(API_URL, {
+    signal: AbortSignal.timeout(POLL_INTERVAL_MS),
     headers: { Accept: "application/vnd.github+json", "User-Agent": `owlterm/${packageVersion()}` },
   });
   if (!response.ok) return undefined;
@@ -139,7 +140,7 @@ const main = async () => {
   // npm writes package.json + package-lock.json, commits, and tags in one step,
   // which is exactly the shape of every release commit in this history.
   run("npm", ["version", bump, "-m", "chore: release %s"]);
-  run("git", ["push", "origin", branch, "--follow-tags"]);
+  run("git", ["push", "--atomic", "origin", branch, `refs/tags/${tag}`]);
 
   if (dryRun) {
     console.log(`\nDry run: nothing was committed, tagged, or pushed.`);
