@@ -1,7 +1,7 @@
 From f29209aa013d98aa4953e466ed543016f9a47286 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 02:28:22 +0200
-Subject: [PATCH 48/49] Use the branch icon for Git branch completions
+Subject: [PATCH 48/50] Use the branch icon for Git branch completions
 
 The bundled Git list generator marks branch results with emoji and leaves them untyped. Mark the generated branches so they follow the chosen icon set and keep files and other Git results distinct.
 ---

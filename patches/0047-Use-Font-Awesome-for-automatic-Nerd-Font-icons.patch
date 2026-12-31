@@ -1,7 +1,7 @@
 From 38ecc2228cd65448bf6e41207d101c9433e63fc3 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 02:15:24 +0200
-Subject: [PATCH 47/49] Use Font Awesome for automatic Nerd Font icons
+Subject: [PATCH 47/50] Use Font Awesome for automatic Nerd Font icons
 
 Give folders, files, flags, and other suggestions the stronger silhouettes of Font Awesome. Keep the Codicon style selectable and use Unicode when Nerd Font support is unavailable.
 ---

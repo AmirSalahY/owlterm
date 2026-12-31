@@ -92,6 +92,8 @@ Run `owlterm --help` for this table in the terminal.
 Rows are tinted by kind, and the dropdown underlines the text that matches what
 you typed. The automatic theme uses Font Awesome when Owlterm detects Nerd Font
 support and Unicode otherwise. Set `icons = "codicon"` for the outline icon set.
+Font Awesome uses Git Alt for commands when the installed symbols font is
+configured as a fallback. It uses the cube glyph for older font setups.
 
 Install and update both install [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly)
 for your user account. Setup adds it as a terminal font fallback in existing

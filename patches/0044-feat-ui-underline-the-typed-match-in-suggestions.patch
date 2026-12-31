@@ -1,7 +1,7 @@
 From a3cb64bd4951a5f9cdb27302e62551b9804a19d6 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 01:46:27 +0200
-Subject: [PATCH 44/49] feat(ui): underline the typed match in suggestions
+Subject: [PATCH 44/50] feat(ui): underline the typed match in suggestions
 
 Show why a completion matches by underlining the typed part of its label. Use the same path query as the completion filter so nested paths highlight the visible filename, and keep the match within the available cells.
 ---
