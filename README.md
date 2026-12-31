@@ -1,54 +1,47 @@
-# owlterm
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.svg">
+  <img src="docs/img/banner-light.svg" width="100%" alt="owlterm: autocomplete for your terminal. A paper owl sits on a prompt where someone is typing git ch.">
+</picture>
 
-![node](https://img.shields.io/badge/node-%3E%3D18%20%3C23-brightgreen)
-![license](https://img.shields.io/badge/license-MIT-blue)
+owlterm shows a dropdown of suggestions while you type a command, the way an editor does. It knows the options for hundreds of tools, and for JavaScript, React Native, iOS and Android work it also looks things up in your project: your branches, your `package.json` scripts, your Xcode schemes, your connected devices.
 
-IDE-style dropdown autocomplete in the terminal — the Amazon Q autocomplete
-experience, self-hosted — tuned for JS / React Native / iOS / Android tooling.
-
-Type `xcodebuild -scheme` and get your project's **real** schemes. Type `adb -s`
-and get your **actually connected** devices. Suggestions are ranked by what you
-actually run, in the directory you're in.
-
-![Dropdown with icons and a description panel](docs/img/dropdown-git.png)
-
-Built on a fork of [`microsoft/inshellisense`](https://github.com/microsoft/inshellisense)
-(MIT).
-
----
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/img/demo-still.png">
+  <img src="docs/img/demo.gif" width="100%" alt="Recording of owlterm. git checkout lists the repo's branches, yarn lists the package.json scripts, and xcodebuild -scheme lists the project's schemes. Each one is picked with the arrow keys and Tab.">
+</picture>
 
 ## Install
 
-**Requirements:** Node `>=18 <23`, git, macOS/Linux/Windows.
+You need git and Node 18 to 22, on macOS, Linux or WSL.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AmirSalahY/owlterm/main/install.sh | bash
 ```
 
-Then start a session:
+Start a session, then type `git ch`:
 
 ```sh
 owlterm
 ```
 
-Type `git ch`, `yarn`, or `xcodebuild -scheme` and the dropdown appears.
+<details>
+<summary>Start it in every new terminal</summary>
 
-To start it automatically in every new terminal — macOS, Linux, WSL; zsh and
-bash, including terminals inside VS Code, tmux and other apps:
+From the owlterm folder (`~/.owlterm` if you used the installer):
 
 ```sh
-npm run shell-init          # every shell you have — or: npm run shell-init zsh
+npm run shell-init          # every shell you have
+npm run shell-init zsh      # or just one
 ```
 
-The hook goes at the top of `~/.zshrc`, `~/.bashrc`, and the bash login file
-when that doesn't already read `~/.bashrc` (macOS's `~/.bash_profile`). It
-calls owlterm by absolute path on the Node it was built with, so it starts
-before your rc file has set up PATH, nvm or n. If owlterm ever fails to start
-you get a normal shell and a one-line reason, never a dead terminal. Run a
-single terminal without it with `OWLTERM_OFF=1`.
+This adds a hook to the top of `~/.zshrc` and `~/.bashrc`, and to your bash login file if that doesn't already read `~/.bashrc`. It works in VS Code and tmux too.
+
+If owlterm ever fails to start, you get a normal shell and a one-line reason. To open one terminal without it, set `OWLTERM_OFF=1`.
+
+</details>
 
 <details>
-<summary>Clone it yourself instead</summary>
+<summary>Install from a clone</summary>
 
 ```sh
 git clone https://github.com/AmirSalahY/owlterm.git && cd owlterm
@@ -58,107 +51,82 @@ npm run setup
 
 </details>
 
-**Uninstall:**
+<details>
+<summary>Update or uninstall</summary>
 
 ```sh
-npm run shell-init -- --remove   # take the hook out of your rc files
-rm -rf ~/.inshellisense ~/.config/inshellisense ~/.local/bin/owlterm
-rm -rf ~/.owlterm        # only if you installed via install.sh
+owlterm update
 ```
 
----
+owlterm tells you when a new release is out. To remove it, run this from the owlterm folder:
 
-## 🎹 Keys
+```sh
+npm run shell-init -- --remove   # take the hook out of your shell files
+rm -rf ~/.inshellisense ~/.config/inshellisense ~/.local/bin/owlterm
+rm -rf ~/.owlterm                # only if you used the installer
+```
+
+</details>
+
+## What it looks up
+
+| You type | You get |
+| --- | --- |
+| `git checkout` | your branches, including fetched remote ones |
+| `yarn` | the scripts in your `package.json` |
+| `xcodebuild -scheme` | the schemes in your Xcode project |
+| `xcodebuild -destination` | your simulators by name, booted ones first |
+| `adb -s` | the Android devices connected right now |
+| `php artisan` | your Laravel app's own commands |
+
+Your shell's own aliases and functions are completed too. If one is missing, `owlterm reinit` shows what each shell exposed.
+
+Suggestions are ordered by how often and how recently you ran them, and what you ran in the current folder counts four times as much.
+
+Xcode can take a few seconds to list schemes the first time. owlterm remembers the answer for two minutes.
+
+## Keys
 
 | Key | Action |
 | --- | --- |
-| <kbd>Tab</kbd> | accept the highlighted suggestion |
-| <kbd>Enter</kbd> | run the command, ignoring the suggestion menu |
-| <kbd>→</kbd> | accept, only with the cursor at end of line |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | move the selection |
-| <kbd>Esc</kbd> | dismiss for the rest of the line; <kbd>Tab</kbd> reopens |
-| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | accept the Nth visible suggestion |
-| <kbd>Alt</kbd>+<kbd>i</kbd> | insert the prefix common to every suggestion |
-| <kbd>Alt</kbd>+<kbd>Enter</kbd> | accept **and run**, in one keystroke |
-| <kbd>Alt</kbd>+<kbd>d</kbd> | show/hide the description panel |
-| <kbd>Alt</kbd>+<kbd>l</kbd> / <kbd>Alt</kbd>+<kbd>s</kbd> | show more / fewer suggestions |
+| <kbd>Tab</kbd> or <kbd>→</kbd> | accept the suggestion (<kbd>→</kbd> only at the end of the line) |
+| <kbd>↑</kbd> <kbd>↓</kbd> | move through the list |
+| <kbd>Enter</kbd> | run what you typed, ignoring the list |
+| <kbd>Alt</kbd>+<kbd>Enter</kbd> | accept and run |
+| <kbd>Esc</kbd> | hide the list for this line; <kbd>Tab</kbd> brings it back |
 
-Run `owlterm --help` for this table in the terminal.
+<details>
+<summary>More keys</summary>
 
----
+| Key | Action |
+| --- | --- |
+| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | accept that row |
+| <kbd>Alt</kbd>+<kbd>i</kbd> | insert the part every suggestion shares |
+| <kbd>Alt</kbd>+<kbd>d</kbd> | show or hide the description |
+| <kbd>Alt</kbd>+<kbd>l</kbd> / <kbd>Alt</kbd>+<kbd>s</kbd> | show more or fewer rows |
 
-## 🎨 Theming
+`owlterm --help` prints these in the terminal.
 
-Rows are tinted by kind, and the dropdown underlines the text that matches what
-you typed. The automatic theme uses Font Awesome when Owlterm detects Nerd Font
-support and Unicode otherwise. Set `icons = "codicon"` for the outline icon set.
-Font Awesome uses Git Alt for commands when the installed symbols font is
-configured as a fallback. It uses the cube glyph for older font setups.
+</details>
 
-Install and update both install [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly)
-for your user account. Setup adds it as a terminal font fallback in existing
-VS Code, VS Code Insiders, Cursor, VSCodium, and Windsurf user settings. If your
-editor was open during setup, restart it to load the font. In other terminals,
-choose a Nerd Font in the terminal's font settings to enable Font Awesome.
+## Managed aliases
 
-Set `OWLTERM_INSTALL_CODICONS=0` when running the installer, `npm run setup`, or
-`owlterm update` to skip font installation and editor configuration.
-
-The dropdown adapts to split panes. Narrow panes show the description inside
-the dropdown when space allows, and short panes show fewer suggestions per
-page. Arrow keys move through the full list, and Alt+number targets the current
-page.
-
-![Folder rows tinted by type](docs/img/dropdown-types.png)
-
-```toml
-# ~/.config/inshellisense/rc.toml
-[theme]
-icons = "auto"        # "auto" | "fontawesome" | "codicon" | "unicode" | "emoji" | "none"
-colorByType = true     # tint each row by what it is
-surface = "clear"      # "clear" (glass, shows your terminal's blur) or a hex fill
-```
-
-`owlterm doctor` prints the resolved icon/color style with a sample row.
-
----
-
-## 🧠 Frecency-ranked suggestions
-
-Suggestions are sorted by how often **and** how recently you've run them, with
-a 4x boost for hits in your current directory. Configurable:
-
-```toml
-sortMethod = "frecency"   # frecency | recency | alphabetical | lastUsed | none
-```
-
----
-
-## 🔗 Parameterized command aliases
-
-Save a whole command line, mark specific words as parameters, and get prompted
-for just those values on reuse.
+Save a long command and mark the parts that change. Here the fourth word becomes a parameter called `url`:
 
 ```sh
-owlterm alias set change-alias
+owlterm alias set go-live -p 4=url -- vercel alias set my-app.vercel.app shop.example.com
+eval "$(owlterm alias init)"
+
+go-live my-app-2.vercel.app
+# runs: vercel alias set my-app-2.vercel.app shop.example.com
 ```
 
-With no command after the alias name, it shows your last 5 commands to pick
-from, then walks you through naming parameters:
+Run `owlterm alias set go-live` on its own to pick from your recent commands instead.
 
-![Alias-set prompt showing the 5 most recent commands](docs/img/alias-prompt.png)
+<details>
+<summary>Keep them in every shell</summary>
 
-```sh
-# non-interactive form
-owlterm alias set change-alias -p 5=first-url -- vercel alias set https://****.vercel.app test.com --scope myteam
-eval "$(owlterm alias init)"     # enable the generated shell functions
-change-alias https://new.example.app
-```
-
-To keep them enabled in every shell, put this in your rc file rather than the
-bare `eval` above. `alias init` starts a node process, which costs ~110ms on
-every new terminal to print a few lines that only change when you add or remove
-an alias — so cache it and rebuild only when the store is newer:
+`alias init` starts Node, which adds about 110 ms to every new terminal. Put this in your rc file instead of the `eval`, and it only runs again when an alias changes. For bash, change `zsh` to `bash`.
 
 ```sh
 if [[ -f ~/.inshellisense/managed-aliases.json ]]; then
@@ -170,25 +138,36 @@ if [[ -f ~/.inshellisense/managed-aliases.json ]]; then
 fi
 ```
 
----
+</details>
 
-## ⌨️ Your shell's own aliases
+## Make it yours
 
-Aliases and functions you already have are read at session start and completed
-like any other command — no config needed. If one doesn't show up, run
-`owlterm reinit` to see what each shell actually exposed.
+<img src="docs/img/folders.png" width="640" alt="cd p lists five folders in pale blue. The letter p is underlined in each one, and the selected row is highlighted.">
 
----
+Rows are coloured by type, and the letters you typed are underlined. Settings live in `~/.config/inshellisense/rc.toml`. Keep `sortMethod` above the first `[section]`.
 
-## Updates
+```toml
+sortMethod = "frecency"   # frecency | recency | lastUsed | alphabetical | none
 
-```sh
-owlterm update
+[theme]
+icons = "auto"            # auto | fontawesome | codicon | unicode | emoji | none
+colorByType = true
+surface = "clear"         # or a hex colour, to fill the background
 ```
 
-Interactive sessions print a notice when a newer release is available.
+<details>
+<summary>If the icons show up as boxes</summary>
 
----
+Your terminal needs a Nerd Font. Setup installs [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly) and adds it to VS Code, Cursor, VSCodium and Windsurf. Restart the editor if it was open. In other terminals, choose a Nerd Font in the font settings, or set `icons = "unicode"`.
 
-For engine internals, spec authoring, and the release process, see
-[docs/INTERNALS.md](docs/INTERNALS.md).
+`owlterm doctor` prints a sample row, so you can see what your terminal shows.
+
+To skip the font and the editor changes, set `OWLTERM_INSTALL_CODICONS=0` when you install or update.
+
+</details>
+
+## How it's built
+
+owlterm is a fork of [microsoft/inshellisense](https://github.com/microsoft/inshellisense). This repo holds the completions I wrote and my engine changes, saved as patches. [docs/INTERNALS.md](docs/INTERNALS.md) covers how it works, how to add your own completions and how releases are made.
+
+[MIT license](LICENSE)
