@@ -1,0 +1,254 @@
+From 7444e8d15179717449915b966b9764ac1d0ab1e0 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 03:15:36 +0200
+Subject: [PATCH 52/53] Give each Zsh session its own startup files
+
+Concurrent starts overwrote the same temporary dotfiles, so one copy could remove a file another session was still preparing. Set up a private directory for each Zsh PTY and clean it up when the shell exits.
+---
+ src/commands/root.ts                |  2 +-
+ src/isterm/pty.ts                   | 33 +++++++++++++---
+ src/runtime/initialize.ts           |  7 ++--
+ src/tests/isterm/zshStartup.test.ts | 61 +++++++++++++++++++++++++++++
+ src/utils/shell.ts                  | 28 +++++++++----
+ 5 files changed, 112 insertions(+), 19 deletions(-)
+ create mode 100644 src/tests/isterm/zshStartup.test.ts
+
+diff --git a/src/commands/root.ts b/src/commands/root.ts
+index 4276b1e..b6ecef9 100644
+--- a/src/commands/root.ts
++++ b/src/commands/root.ts
+@@ -52,7 +52,7 @@ export const action = (program: Command) => async (options: RootCommandOptions)
+   }
+ 
+   const [{ initializeRuntime }, { render }] = await Promise.all([import("../runtime/initialize.js"), import("../ui/ui-root.js")]);
+-  await initializeRuntime(shell, options.test ?? false);
++  await initializeRuntime(shell);
+   endTiming("startup.beforeRender", startupTiming);
+   await render(program, shell, options.test ?? false, options.login ?? false);
+ };
+diff --git a/src/isterm/pty.ts b/src/isterm/pty.ts
+index 95b3da5..3cde6b0 100644
+--- a/src/isterm/pty.ts
++++ b/src/isterm/pty.ts
+@@ -10,7 +10,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
+ 
+ import pty from "node-pty";
+ import type { IPty, IEvent } from "node-pty";
+-import { Shell, userZdotdir, zdotdir } from "../utils/shell.js";
++import { setupZshDotfiles, Shell, userZdotdir } from "../utils/shell.js";
+ import { IsTermOscPs, IstermOscPt, IstermPromptStart, IstermPromptEnd } from "../utils/ansi.js";
+ import xterm from "@xterm/headless";
+ import type { IBuffer, IBufferCell } from "@xterm/xterm";
+@@ -75,13 +75,13 @@ export class ISTerm implements IPty {
+   #pendingData: string[] = [];
+   #pendingCursorPositionReports = 0;
+ 
+-  constructor({ shell, cols, rows, env, shellTarget, shellArgs, underTest, login }: ISTermOptions & { shellTarget: string }) {
++  constructor({ shell, cols, rows, env, shellTarget, shellArgs, underTest, login, zdotdir }: ISTermOptions & { shellTarget: string; zdotdir?: string }) {
+     this.#pty = pty.spawn(shellTarget, shellArgs ?? [], {
+       name: "xterm-256color",
+       cols,
+       rows,
+       cwd: process.cwd(),
+-      env: { ...convertToPtyEnv(shell, underTest, login), ...env },
++      env: { ...convertToPtyEnv(shell, underTest, login, zdotdir), ...env },
+       useConpty: true,
+       useConptyDll: true,
+     });
+@@ -499,7 +499,28 @@ export const spawn = async (program: Command, options: ISTermOptions): Promise<I
+   if (!(await shellExists(shellTarget))) {
+     program.error(`shell not found on PATH: ${shellTarget}`, { exitCode: 1 });
+   }
+-  return new ISTerm({ ...options, shellTarget, shellArgs });
++  if (options.shell != Shell.Zsh) return new ISTerm({ ...options, shellTarget, shellArgs });
++
++  // Each session gets a private ZDOTDIR; sessions starting at the same time must
++  // not share one. Removal is synchronous and its listener is registered before
++  // the caller can add its own: ui-root calls process.exit inside its exit
++  // handler, so anything async or registered later would never run.
++  const zdotdir = await setupZshDotfiles();
++  const removeZdotdir = () => {
++    try {
++      fs.rmSync(zdotdir, { recursive: true, force: true });
++    } catch (error) {
++      log.debug({ msg: "failed to remove Zsh integration directory", error });
++    }
++  };
++  try {
++    const term = new ISTerm({ ...options, shellTarget, shellArgs, zdotdir });
++    term.onExit(removeZdotdir);
++    return term;
++  } catch (error) {
++    removeZdotdir();
++    throw error;
++  }
+ };
+ 
+ const shellExists = async (shellTarget: string): Promise<boolean> => {
+@@ -562,7 +583,7 @@ const convertToPtyTarget = async (shell: Shell, underTest: boolean, login: boole
+   return { shellTarget, shellArgs };
+ };
+ 
+-const convertToPtyEnv = (shell: Shell, underTest: boolean, login: boolean) => {
++const convertToPtyEnv = (shell: Shell, underTest: boolean, login: boolean, zdotdir?: string) => {
+   const env: Record<string, string> = {
+     ...process.env,
+     ISTERM: "1",
+@@ -584,7 +605,7 @@ const convertToPtyEnv = (shell: Shell, underTest: boolean, login: boolean) => {
+       return { ...env, PROMPT: `${IstermPromptStart}${prompt}${IstermPromptEnd}` };
+     }
+     case Shell.Zsh: {
+-      return { ...env, ZDOTDIR: zdotdir(underTest), USER_ZDOTDIR: userZdotdir };
++      return { ...env, ...(zdotdir ? { ZDOTDIR: zdotdir } : {}), USER_ZDOTDIR: userZdotdir };
+     }
+   }
+ 
+diff --git a/src/runtime/initialize.ts b/src/runtime/initialize.ts
+index c631426..698abc6 100644
+--- a/src/runtime/initialize.ts
++++ b/src/runtime/initialize.ts
+@@ -1,7 +1,7 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
+-import { setupZshDotfiles, Shell } from "../utils/shell.js";
++import type { Shell } from "../utils/shell.js";
+ import { getConfig } from "../utils/config.js";
+ import { loadFrecency } from "../utils/frecency.js";
+ import log from "../utils/log.js";
+@@ -10,9 +10,8 @@ type RuntimeModule = typeof import("./runtime.js");
+ 
+ let runtimeInitialization: Promise<RuntimeModule> | undefined;
+ 
+-export const initializeRuntime = (shell: Shell, underTest = false): Promise<RuntimeModule> => {
++export const initializeRuntime = (shell: Shell): Promise<RuntimeModule> => {
+   runtimeInitialization ??= (async () => {
+-    const zshSetup = shell == Shell.Zsh ? setupZshDotfiles(underTest) : Promise.resolve();
+     const [runtime, alias] = await Promise.all([import("./runtime.js"), import("./alias.js")]);
+ 
+     // Deliberately not awaited. Reading the shell's aliases and functions means
+@@ -33,7 +32,7 @@ export const initializeRuntime = (shell: Shell, underTest = false): Promise<Runt
+ 
+     // Frecency history is read exactly once, here — the ranking path is pure
+     // in-memory map lookups so it never touches disk per keystroke.
+-    await Promise.all([runtime.loadLocalSpecsSet(), zshSetup, loadFrecency(getConfig().useFrecency)]);
++    await Promise.all([runtime.loadLocalSpecsSet(), loadFrecency(getConfig().useFrecency)]);
+     return runtime;
+   })();
+   return runtimeInitialization;
+diff --git a/src/tests/isterm/zshStartup.test.ts b/src/tests/isterm/zshStartup.test.ts
+new file mode 100644
+index 0000000..93eb38f
+--- /dev/null
++++ b/src/tests/isterm/zshStartup.test.ts
+@@ -0,0 +1,61 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++import fs from "node:fs";
++import os from "node:os";
++import path from "node:path";
++import { Command } from "commander";
++import { jest } from "@jest/globals";
++import which from "which";
++
++import isterm from "../../isterm/index.js";
++import { IstermPromptEnd } from "../../utils/ansi.js";
++import { Shell } from "../../utils/shell.js";
++
++const zshTest = os.platform() !== "win32" && which.sync("zsh", { nothrow: true }) ? test : test.skip;
++
++zshTest("three concurrent Zsh sessions each load their own integration files and clean up on exit", async () => {
++  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "owlterm-zsh-test-"));
++  const userDir = fs.mkdtempSync(path.join(scratch, "user-"));
++  const tempDir = jest.spyOn(os, "tmpdir").mockReturnValue(scratch);
++  const program = new Command().exitOverride();
++  const sessions = await Promise.allSettled(
++    Array.from({ length: 3 }, async () => {
++      const term = await isterm.spawn(program, {
++        shell: Shell.Zsh,
++        rows: 24,
++        cols: 80,
++        env: { USER_ZDOTDIR: userDir },
++        underTest: true,
++        login: false,
++      });
++      const ready = new Promise<boolean>((resolve) => {
++        let output = "";
++        term.onData((data) => {
++          output += data;
++          if (output.includes(IstermPromptEnd)) resolve(true);
++        });
++        term.onExit(() => resolve(false));
++      });
++      const exited = new Promise<void>((resolve) => term.onExit(() => resolve()));
++      return { term, ready, exited };
++    }),
++  );
++  const started = sessions.flatMap((session) => (session.status === "fulfilled" ? [session.value] : []));
++  try {
++    expect(started).toHaveLength(3);
++    const dirs = fs.readdirSync(scratch).filter((name) => name.startsWith("is-zsh-"));
++    expect(dirs).toHaveLength(3);
++    expect(await Promise.all(started.map(({ ready }) => ready))).toEqual([true, true, true]);
++    for (const dir of dirs) {
++      expect(fs.readdirSync(path.join(scratch, dir)).sort()).toEqual([".zlogin", ".zprofile", ".zshenv", ".zshrc"]);
++    }
++  } finally {
++    started.forEach(({ term }) => term.kill());
++    await Promise.all(started.map(({ exited }) => exited));
++    tempDir.mockRestore();
++    const remaining = fs.readdirSync(scratch);
++    fs.rmSync(scratch, { recursive: true, force: true });
++    expect(remaining).toEqual([path.basename(userDir)]);
++  }
++});
+diff --git a/src/utils/shell.ts b/src/utils/shell.ts
+index 611e5e4..2b88eb3 100644
+--- a/src/utils/shell.ts
++++ b/src/utils/shell.ts
+@@ -52,7 +52,6 @@ export const initSupportedShells = supportedShells.filter((shell) => shell != Sh
+ export const aliasSupportedShells = [Shell.Bash, Shell.Zsh];
+ 
+ export const userZdotdir = process.env?.ZDOTDIR ?? os.homedir() ?? `~`;
+-export const zdotdir = (underTest: boolean) => path.join(os.tmpdir(), underTest ? `is-zsh-${process.pid}` : `is-zsh`);
+ 
+ export const checkShellConfigs = (): Shell[] => {
+   const shellsWithoutConfigs: Shell[] = [];
+@@ -157,13 +156,26 @@ const getShellConfigName = (shell: Shell) => {
+   }
+ };
+ 
+-export const setupZshDotfiles = async (underTest: boolean) => {
+-  const dir = zdotdir(underTest);
+-  await fsAsync.mkdir(dir, { recursive: true });
+-  await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-rc.zsh"), path.join(dir, ".zshrc"), { force: true });
+-  await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-profile.zsh"), path.join(dir, ".zprofile"), { force: true });
+-  await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-env.zsh"), path.join(dir, ".zshenv"), { force: true });
+-  await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-login.zsh"), path.join(dir, ".zlogin"), { force: true });
++/**
++ * Copies the zsh integration dotfiles into a fresh private directory and returns
++ * it. The directory is unique per call: a shared, predictable one let concurrent
++ * starts unlink each other's files mid-copy (fs.cp with force replaces the
++ * destination). The caller owns the directory and must remove it.
++ */
++export const setupZshDotfiles = async (): Promise<string> => {
++  const dir = await fsAsync.mkdtemp(path.join(os.tmpdir(), "is-zsh-"));
++  try {
++    await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-rc.zsh"), path.join(dir, ".zshrc"));
++    await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-profile.zsh"), path.join(dir, ".zprofile"));
++    await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-env.zsh"), path.join(dir, ".zshenv"));
++    await fsAsync.cp(path.join(shellResourcesPath, "shellIntegration-login.zsh"), path.join(dir, ".zlogin"));
++    return dir;
++  } catch (error) {
++    await fsAsync.rm(dir, { recursive: true, force: true }).catch((cleanupError) => {
++      log.debug({ msg: "failed to remove incomplete Zsh integration directory", error: cleanupError });
++    });
++    throw error;
++  }
+ };
+ 
+ const findParentProcess = async () => {
+-- 
+2.51.0
+

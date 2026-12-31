@@ -1,0 +1,130 @@
+From 218f662c0a765902ced264762110bc7950a96ca3 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 03:15:36 +0200
+Subject: [PATCH 53/53] Recover the Zsh prompt after Ctrl+L
+
+ZLE redraws the current edit buffer after clearing the display without sending fresh prompt markers. Recover the command position from the redrawn prompt so completion resumes on the same input line.
+---
+ src/isterm/commandManager.ts            | 41 +++++++++++++++++++++++--
+ src/tests/isterm/commandManager.test.ts | 20 ++++++++++++
+ 2 files changed, 58 insertions(+), 3 deletions(-)
+
+diff --git a/src/isterm/commandManager.ts b/src/isterm/commandManager.ts
+index fcd6bb7..606ca88 100644
+--- a/src/isterm/commandManager.ts
++++ b/src/isterm/commandManager.ts
+@@ -34,6 +34,7 @@ export class CommandManager {
+   #state: CommandState = {};
+   #stateVersion = 0;
+   #suspended = false;
++  #promptRedraw?: { firstLine: number; text: string; endX: number };
+ 
+   constructor(terminal: Terminal, shell: Shell) {
+     this.#terminal = terminal;
+@@ -47,14 +48,16 @@ export class CommandManager {
+     });
+ 
+     this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
+-      if (params.at(0) == 3 || params.at(0) == 2) {
+-        this.handleClear();
++      const mode = params.at(0);
++      if (mode === 3 || mode === 2) {
++        this.handleClear(mode === 2);
+       }
+       return false;
+     });
+   }
+   handlePromptStart() {
+     if (this.#suspended) return;
++    this.#promptRedraw = undefined;
+     this.#activeCommand = { promptStartMarker: this.#terminal.registerMarker(0), hasOutput: false, cursorTerminated: false };
+     this._syncStateSnapshot();
+   }
+@@ -98,9 +101,39 @@ export class CommandManager {
+     return this.#promptRewrites && hasBeenAccepted; // this is a prompt + command that was accepted and is now being re-written by the shell for display purposes (e.g. nu)
+   }
+ 
+-  handleClear() {
++  handleClear(redraw: boolean) {
++    if (this.#suspended) return;
++    const location = redraw && this.#shell === Shell.Zsh ? this.getCommandLocation() : undefined;
++    const buffer = this.#terminal.buffer.active;
++    // ZLE's clear-screen widget moves home and erases the display, then redraws
++    // the existing prompt and edit buffer without running zle-line-init again.
++    const prompt =
++      location && buffer.cursorX === 0 && buffer.cursorY === 0 ? buffer.getLine(location.line)?.translateToString(false, 0, location.x) : undefined;
+     this.handlePromptStart();
+     this.#acceptedCommandLines.clear();
++    if (prompt?.trim() && location) {
++      // Erasing the display also disposes markers in the erased rows.
++      this.#promptRedraw = { firstLine: buffer.baseY, text: prompt, endX: location.x };
++    }
++  }
++
++  #restoreRedrawnPrompt() {
++    const redraw = this.#promptRedraw;
++    if (!redraw) return;
++    const buffer = this.#terminal.buffer.active;
++    const cursorLine = buffer.baseY + buffer.cursorY;
++    // The erase and redraw can arrive in separate chunks. Wait for the prompt
++    // text, which may be several lines below the erase position.
++    for (let line = redraw.firstLine; line <= cursorLine; line++) {
++      if (buffer.getLine(line)?.translateToString(false, 0, redraw.endX) !== redraw.text) continue;
++      const marker = this.#terminal.registerMarker(line - cursorLine);
++      this.#promptRedraw = undefined;
++      this.#activeCommand.promptStartMarker = marker;
++      this.#activeCommand.promptEndMarker = marker;
++      this.#activeCommand.promptEndX = redraw.endX;
++      this.#activeCommand.promptText = redraw.text;
++      return;
++    }
+   }
+ 
+   private _getFgPaletteColor(cell: IBufferCell | undefined): number | undefined {
+@@ -159,6 +192,7 @@ export class CommandManager {
+ 
+   clearActiveCommand() {
+     if (this.#suspended) return;
++    this.#promptRedraw = undefined;
+     this.#acceptedCommandLines.add(this.#activeCommand.promptEndMarker?.line ?? -1);
+     this.#activeCommand = {};
+     this._syncStateSnapshot();
+@@ -241,6 +275,7 @@ export class CommandManager {
+         this._syncStateSnapshot();
+         return;
+       }
++      this.#restoreRedrawnPrompt();
+       if (this.#activeCommand.promptEndMarker == null || this.#activeCommand.promptStartMarker == null) {
+         return;
+       }
+diff --git a/src/tests/isterm/commandManager.test.ts b/src/tests/isterm/commandManager.test.ts
+index 34b1cef..1e054b5 100644
+--- a/src/tests/isterm/commandManager.test.ts
++++ b/src/tests/isterm/commandManager.test.ts
+@@ -59,3 +59,23 @@ test("does not track commands in the alternate buffer", async () => {
+   expect(manager.getState().commandText).toBe("abc");
+   expect(manager.getStateVersion()).toBeGreaterThan(alternateBufferVersion);
+ });
++
++test("tracks Zsh input after Ctrl+L redraws a multiline prompt without new prompt markers", async () => {
++  const terminal = new xterm.Terminal({ allowProposedApi: true, rows: 10, cols: 80 });
++  const manager = new CommandManager(terminal, Shell.Zsh);
++  await write(terminal, "previous output\r\nfirst prompt line\r\nrepo> ");
++  manager.handlePromptStart();
++  manager.handlePromptEnd();
++
++  await write(terminal, "\u001b[H\u001b[2J");
++  manager.termSync();
++  expect(manager.getState().commandText).toBeUndefined();
++
++  await write(terminal, "\u001b[Jfirst prompt line\r\nrepo> \u001b[K");
++  manager.termSync();
++  await write(terminal, "git checkout ");
++  manager.termSync();
++
++  expect(manager.getCommandLocation()).toEqual({ line: 1, x: 6 });
++  expect(manager.getState()).toMatchObject({ commandText: "git checkout ", cursorTerminated: true, hasOutput: false });
++});
+-- 
+2.51.0
+

@@ -1,7 +1,7 @@
 From 74e28ed9799c757270246c79d80efa68dc3c9ea9 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 02:50:16 +0200
-Subject: [PATCH 51/51] Give the Homebrew completion test a stable formula list
+Subject: [PATCH 51/53] Give the Homebrew completion test a stable formula list
 
 Exercise the bundled generator with a fixture so release checks do not depend on the local Homebrew taps or network.
 ---
