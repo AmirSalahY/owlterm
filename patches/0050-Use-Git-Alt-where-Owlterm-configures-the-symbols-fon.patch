@@ -1,7 +1,7 @@
 From 84f9864008c810a24827f0628d151dd56a15bab8 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 02:42:55 +0200
-Subject: [PATCH 50/50] Use Git Alt where Owlterm configures the symbols font
+Subject: [PATCH 50/51] Use Git Alt where Owlterm configures the symbols font
 
 Use the Git Alt command glyph when the installer font can provide it. Keep the cube on older fonts that lack this glyph.
 ---

@@ -1,7 +1,7 @@
 From 73ee70d1554e3abc11d8a061f28a63a2c7ce2993 Mon Sep 17 00:00:00 2001
 From: AmirSalahY <amir@noury.ch>
 Date: Thu, 31 Dec 2026 01:18:40 +0200
-Subject: [PATCH 43/50] feat(ui): fit autocomplete into split terminal panes
+Subject: [PATCH 43/51] feat(ui): fit autocomplete into split terminal panes
 
 A fixed-width description could make the whole menu disappear in a split pane, and a short viewport could hide it when too many matches fit the configured page. Fit the menu to the available cells, show details inline in narrow panes, and use the visible page for numbered selection.
 ---

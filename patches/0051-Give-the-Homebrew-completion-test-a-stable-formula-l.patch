@@ -1,0 +1,69 @@
+From 74e28ed9799c757270246c79d80efa68dc3c9ea9 Mon Sep 17 00:00:00 2001
+From: AmirSalahY <amir@noury.ch>
+Date: Thu, 31 Dec 2026 02:50:16 +0200
+Subject: [PATCH 51/51] Give the Homebrew completion test a stable formula list
+
+Exercise the bundled generator with a fixture so release checks do not depend on the local Homebrew taps or network.
+---
+ src/tests/runtime/runtime.test.ts | 31 ++++++++++++++++---------------
+ 1 file changed, 16 insertions(+), 15 deletions(-)
+
+diff --git a/src/tests/runtime/runtime.test.ts b/src/tests/runtime/runtime.test.ts
+index adb950f..3436036 100644
+--- a/src/tests/runtime/runtime.test.ts
++++ b/src/tests/runtime/runtime.test.ts
+@@ -89,19 +89,6 @@ describe(`parseCommand`, () => {
+ });
+ 
+ const subcommandSuggestionsData = [
+-  {
+-    // A formula rather than a cask: `brew casks` needs the online API and returns
+-    // nothing on a machine with untrusted taps, so a cask name is a test of the
+-    // developer's Homebrew state rather than of the generator.
+-    name: "brewInstallWget",
+-    command: "brew install wge",
+-    platforms: ["darwin"],
+-    maxSuggestions: 1,
+-    expectedNames: ["wget"],
+-    // The brew spec supplies a literal 🍺. Whether that survives depends on the
+-    // active icon style (suppressed under "unicode", which admits no double-width
+-    // glyphs), so it isn't assertable here — icons.test.ts covers that directly.
+-  },
+   { name: "gitStat", command: "git stat", maxSuggestions: 1, expectedNames: ["status"], expectedIcons: [SuggestionIcons.Subcommand] }, // subcommand generator
+   { name: "gitStatus", command: "git status ", expectedNames: ["demo.ts"] }, // script + post-process generator
+   { name: "ls", command: "ls ", expectedNames: [".eslintrc.cjs"], expectedIcons: [SuggestionIcons.File] }, // file generator
+@@ -114,8 +101,7 @@ const subcommandSuggestionsData = [
+ describe(`getSubcommandSuggestions`, () => {
+   beforeAll(async () => await getCommandSuggestionsSetup());
+ 
+-  subcommandSuggestionsData.forEach(({ command, name, maxSuggestions, expectedNames, expectedIcons, platforms }) => {
+-    if (platforms != null && !platforms.includes(process.platform)) return;
++  subcommandSuggestionsData.forEach(({ command, name, maxSuggestions, expectedNames, expectedIcons }) => {
+     test(name, async () => {
+       const suggestions = await getSuggestions(command, process.cwd(), Shell.Bash);
+       if (suggestions != null && suggestions.suggestions != null) {
+@@ -128,6 +114,21 @@ describe(`getSubcommandSuggestions`, () => {
+     });
+   });
+ 
++  (process.platform === "win32" ? test.skip : test)("filters formulae from the Homebrew completion generator", async () => {
++    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "inshellisense-brew-"));
++    const originalPath = process.env.PATH;
++    try {
++      fs.writeFileSync(path.join(cwd, "brew"), '#!/bin/sh\n[ "$1" != formulae ] || printf "%s\\n" wget curl\n', { mode: 0o755 });
++      process.env.PATH = `${cwd}${path.delimiter}${originalPath ?? ""}`;
++      const result = await getSuggestions("brew install wge", cwd, Shell.Bash);
++      expect(result?.suggestions.map(({ name }) => name)).toEqual(["wget"]);
++    } finally {
++      if (originalPath == null) delete process.env.PATH;
++      else process.env.PATH = originalPath;
++      fs.rmSync(cwd, { recursive: true, force: true });
++    }
++  });
++
+   test("distinguishes branch and file icons in git checkout suggestions", async () => {
+     const cwd = makeGitRepo();
+     try {
+-- 
+2.51.0
+
